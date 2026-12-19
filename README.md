@@ -1,0 +1,67 @@
+# Bank Teller (working title)
+
+**An SOP-bound support agent for banks and fintechs.**
+
+Bank Teller resolves banking customers' support issues end to end by following the bank's own policies: it acts where policy allows, escalates where policy requires, and proves both with published evals.
+
+> **Status: in progress.** This README describes the planned v1. Items marked *planned* are not built yet, and no scores are published yet.
+
+## Demo
+
+*Planned.* A public link to the web chat, plus a short recording, once the API is deployed.
+
+## The problem
+
+Bank support teams resolve a large volume of repeat issues by following written SOPs and making changes in core systems. That is slow and costly for humans, and unsafe for generic chatbots.
+
+- **Customers wait.** Simple issues such as a card replacement, a disputed charge or a missing deposit queue behind complex ones, across chat, email and WhatsApp.
+- **Agents re-do work.** Each resolution means finding the right SOP, checking eligibility, then acting in several systems. Escalations arrive without context, so the next person starts over.
+- **Today's bots can't act safely.** FAQ bots answer questions but can't resolve anything. Bots that can act tend to trust the customer's claims, skip steps or apply the wrong policy. In a bank, every one of those errors is a financial and compliance risk.
+
+**The opportunity:** an agent that resolves what the SOP allows, escalates what the SOP requires, and is measured with evals strict enough for a bank's risk team to trust.
+
+## Who it's for
+
+| Role | Who | What they need | How they judge it |
+|---|---|---|---|
+| Buyer | Head of customer support or operations | Fewer tickets reaching humans, faster resolution, no policy breaches | Containment, cost per resolution, error and complaint rates |
+| Approver | Risk, compliance, IT security | Every action traceable to a policy, no unauthorised changes, data controls | Audit trail, gate metrics, model and data-handling choices |
+| User | Retail customer | A resolved issue in minutes, on the channel they already use | Was it fixed, was it right, did they repeat themselves |
+| Secondary user | Human support agents | Escalations with intent, facts, steps taken and the relevant policy | Time to resolve an escalated case |
+
+## v1 scope (planned)
+
+| Area | In v1 |
+|---|---|
+| Data and policy | The banking domain of [τ²-bench](https://github.com/sierra-research/tau2-bench): about 700 policy and product documents, used as the fixed SOP |
+| Tasks | 20-30 benchmark tasks (about 70% for development, 30% held out), plus about 30 custom scenarios |
+| Agent | Multi-turn agent with tool calling. It searches the knowledge base and acts through the benchmark's bank tools |
+| Model | DeepSeek, behind a provider-agnostic wrapper so the model can be swapped |
+| Service | FastAPI in a Docker container, stateless API |
+| Channel | One web chat UI calling the API |
+| Evals | Benchmark scoring, log-based diagnostics and custom product scenarios, run reproducibly with a run log |
+
+## Results
+
+*None yet.* Scores will be published here once evals run in CI: benchmark pass rate on development and held-out tasks, custom-scenario results, and links to the run logs.
+
+| Metric | Dev | Held-out |
+|---|---|---|
+| Benchmark task pass rate | not yet measured | not yet measured |
+| Custom scenarios | not yet measured | not yet measured |
+
+## Data and attribution
+
+All data is synthetic and public. The knowledge base and tasks come from [τ²-bench](https://github.com/sierra-research/tau2-bench) by Sierra Research (MIT license). This project is not affiliated with Sierra Research.
+
+## Run it yourself
+
+*Planned.* Clone, copy `.env.example` to `.env`, add your own API key, run one Docker command.
+
+## Limits and non-goals
+
+*To be written.*
+
+## License
+
+*To be decided.*

@@ -1,0 +1,8 @@
+.env
+.DS_Store
+.venv/
+__pycache__/
+CLAUDE.md
+PROGRESS.md
+LEARNING_LOG.md
+DECISIONS.md

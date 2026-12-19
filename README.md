@@ -1,4 +1,4 @@
-# Bank Teller (working title)
+# Bank Teller
 
 **An SOP-bound support agent for banks and fintechs.**
 
@@ -64,4 +64,4 @@ All data is synthetic and public. The knowledge base and tasks come from [τ²-b
 
 ## License
 
-*To be decided.*
+[MIT](LICENSE)

@@ -1,0 +1,83 @@
+"""Provider-agnostic LLM wrapper (decision D11).
+
+The rest of Bank Teller calls chat() and gets back a Reply. Nothing outside
+this file knows which provider or SDK is behind it.
+"""
+
+import os
+import time
+from dataclasses import dataclass
+from functools import cache
+
+from openai import OpenAI
+
+# Each provider that speaks the OpenAI format: where it lives, and which
+# environment variable holds its key. Adding a provider = adding one line.
+PROVIDERS = {
+    "deepseek": {
+        "base_url": "https://api.deepseek.com",
+        "key_env": "DEEPSEEK_API_KEY",
+    },
+}
+
+
+class LLMError(Exception):
+    """Base class for wrapper errors."""
+
+
+class LLMTruncatedError(LLMError):
+    """The model hit max_tokens before finishing (finish_reason == 'length')."""
+
+
+@dataclass(frozen=True)
+class Reply:
+    text: str
+    finish_reason: str
+    prompt_tokens: int
+    completion_tokens: int
+    latency_s: float
+
+
+@cache
+def _client() -> OpenAI:
+    """Build the SDK client once, from environment variables."""
+    provider = os.environ.get("LLM_PROVIDER", "deepseek")
+    if provider not in PROVIDERS:
+        raise LLMError(f"Unknown LLM_PROVIDER {provider!r}; known: {list(PROVIDERS)}")
+    cfg = PROVIDERS[provider]
+    return OpenAI(
+        api_key=os.environ[cfg["key_env"]],  # KeyError if missing: fail loudly
+        base_url=cfg["base_url"],
+        timeout=60,
+        max_retries=2,
+    )
+
+
+def chat(messages: list[dict], *, max_tokens: int = 1000) -> Reply:
+    """Send messages to the configured model and return a Reply.
+
+    Raises LLMTruncatedError if the answer was cut off by max_tokens.
+    """
+    model = os.environ["LLM_MODEL"]  # never hard-coded: model names change
+    start = time.perf_counter()
+    resp = _client().chat.completions.create(
+        model=model,
+        messages=messages,
+        max_tokens=max_tokens,
+    )
+    latency = time.perf_counter() - start
+
+    choice = resp.choices[0]
+    reply = Reply(
+        text=choice.message.content or "",
+        finish_reason=choice.finish_reason,
+        prompt_tokens=resp.usage.prompt_tokens,
+        completion_tokens=resp.usage.completion_tokens,
+        latency_s=round(latency, 2),
+    )
+    if reply.finish_reason == "length":
+        raise LLMTruncatedError(
+            f"Cut off at max_tokens={max_tokens} "
+            f"({reply.completion_tokens} tokens used, thinking included)"
+        )
+    return reply

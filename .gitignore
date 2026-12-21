@@ -6,3 +6,6 @@ CLAUDE.md
 PROGRESS.md
 LEARNING_LOG.md
 DECISIONS.md
+
+# Downloaded by scripts/fetch_data.sh
+data/

@@ -6,6 +6,7 @@ import logging
 from pydantic import ValidationError
 
 from bank_teller.llm import chat
+from bank_teller.redact import redact
 from bank_teller.schemas import Classification
 
 log = logging.getLogger(__name__)
@@ -42,7 +43,7 @@ def classify(messages: list[dict]) -> Classification:
             log.warning(
                 "classification attempt %d invalid; raw output: %r",
                 attempt,
-                reply.text,
+                redact(reply.text),
             )
             last_error = err
             # Show the model its bad answer and why it was rejected.

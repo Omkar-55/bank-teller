@@ -60,7 +60,8 @@ All data is synthetic and public. The knowledge base and tasks come from [τ²-b
 
 ## Limits and non-goals
 
-*To be written.*
+- **Identity checks are simplified.** Following the benchmark's rule, a customer is verified by matching 2 of 4 details (date of birth, email, phone, address). That is weak proof of identity. Signing in to the bank's app and one-time codes are not built; they are later work.
+- **Small held-out set.** Only about 6-9 benchmark tasks are held out, so held-out scores are noisy.
 
 ## License
 

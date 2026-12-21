@@ -56,22 +56,33 @@ def _client() -> OpenAI:
 DEFAULT_MAX_TOKENS = 4000  # D12: thinking tokens count against this cap
 
 
-def chat(messages: list[dict], *, max_tokens: int | None = None) -> Reply:
+def chat(
+    messages: list[dict],
+    *,
+    max_tokens: int | None = None,
+    json_mode: bool = False,
+) -> Reply:
     """Send messages to the configured model and return a Reply.
 
     max_tokens: per-call cap; if None, uses LLM_MAX_TOKENS from the
     environment, else DEFAULT_MAX_TOKENS.
+    json_mode: ask the provider to return parseable JSON (the prompt must
+    mention JSON). It does not check keys or values; validate those yourself.
     Raises LLMTruncatedError if the answer was cut off by max_tokens.
     """
     model = os.environ["LLM_MODEL"]  # never hard-coded: model names change
     if max_tokens is None:
         # Environment variables are always strings, so convert to int.
         max_tokens = int(os.environ.get("LLM_MAX_TOKENS", DEFAULT_MAX_TOKENS))
+    extra = {}
+    if json_mode:
+        extra["response_format"] = {"type": "json_object"}
     start = time.perf_counter()
     resp = _client().chat.completions.create(
         model=model,
         messages=messages,
         max_tokens=max_tokens,
+        **extra,
     )
     latency = time.perf_counter() - start
 

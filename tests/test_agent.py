@@ -1,0 +1,54 @@
+"""The loop, with a fake model: no network and no cost."""
+
+import pytest
+
+from bank_teller import agent as agent_module
+from bank_teller.agent import Agent
+from bank_teller.llm import LLMTruncatedError, Reply, ToolCall
+
+
+def reply(text="", calls=()):
+    return Reply(text, "stop", 0, 0, 0, tuple(calls), {"role": "assistant", "content": text})
+
+
+def fake_model(monkeypatch, *replies):
+    """Return each reply in turn; the last one repeats forever."""
+    queue = list(replies)
+
+    def fake_chat(messages, **kwargs):
+        item = queue.pop(0) if len(queue) > 1 else queue[0]
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    monkeypatch.setattr(agent_module, "chat", fake_chat)
+
+
+TIME = ToolCall("1", "get_current_time", "{}")
+
+
+def test_runs_a_tool_then_answers(monkeypatch):
+    fake_model(monkeypatch, reply(calls=[TIME]), reply("done"))
+    bot = Agent()
+    assert bot.respond("hi").text == "done"
+    assert [m["role"] for m in bot.messages] == ["system", "user", "assistant", "tool", "assistant"]
+
+
+def test_step_limit_escalates(monkeypatch):
+    monkeypatch.setenv("AGENT_MAX_STEPS", "3")
+    fake_model(monkeypatch, reply(calls=[TIME]))
+    assert Agent().respond("hi").escalated
+
+
+def test_transfer_tool_escalates(monkeypatch):
+    transfer = ToolCall("1", "transfer_to_human_agents", '{"summary": "wants a person"}')
+    fake_model(monkeypatch, reply(calls=[transfer]))
+    bot = Agent()
+    assert bot.respond("human please").escalated
+    assert bot.respond("hello?").escalated
+
+
+@pytest.mark.parametrize("bad", [LLMTruncatedError("cut off"), reply("")])
+def test_failure_or_empty_answer_escalates(monkeypatch, bad):
+    fake_model(monkeypatch, bad)
+    assert Agent().respond("hi").escalated

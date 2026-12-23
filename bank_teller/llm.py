@@ -30,12 +30,23 @@ class LLMTruncatedError(LLMError):
 
 
 @dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    arguments: str  # JSON text written by the model: validate before use
+
+
+@dataclass(frozen=True)
 class Reply:
     text: str
     finish_reason: str
     prompt_tokens: int
     completion_tokens: int
     latency_s: float
+    tool_calls: tuple[ToolCall, ...] = ()
+    # The assistant message as sent by the provider. Append it to the
+    # conversation before the tool results.
+    message: dict | None = None
 
 
 @cache
@@ -61,6 +72,7 @@ def chat(
     *,
     max_tokens: int | None = None,
     json_mode: bool = False,
+    tools: list[dict] | None = None,
 ) -> Reply:
     """Send messages to the configured model and return a Reply.
 
@@ -68,6 +80,7 @@ def chat(
     environment, else DEFAULT_MAX_TOKENS.
     json_mode: ask the provider to return parseable JSON (the prompt must
     mention JSON). It does not check keys or values; validate those yourself.
+    tools: function descriptions the model may ask to call. Nothing is run here.
     Raises LLMTruncatedError if the answer was cut off by max_tokens.
     """
     model = os.environ["LLM_MODEL"]  # never hard-coded: model names change
@@ -77,6 +90,8 @@ def chat(
     extra = {}
     if json_mode:
         extra["response_format"] = {"type": "json_object"}
+    if tools:
+        extra["tools"] = tools
     start = time.perf_counter()
     resp = _client().chat.completions.create(
         model=model,
@@ -93,6 +108,11 @@ def chat(
         prompt_tokens=resp.usage.prompt_tokens,
         completion_tokens=resp.usage.completion_tokens,
         latency_s=round(latency, 2),
+        tool_calls=tuple(
+            ToolCall(c.id, c.function.name, c.function.arguments)
+            for c in choice.message.tool_calls or []
+        ),
+        message=choice.message.model_dump(exclude_none=True),
     )
     if reply.finish_reason == "length":
         raise LLMTruncatedError(

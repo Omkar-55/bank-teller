@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from bank_teller.search import Document
 from bank_teller.tools import ToolSession
 
 CARDS = "get_credit_card_accounts_by_user"
@@ -68,3 +69,14 @@ def test_bad_arguments_do_not_crash(session):
     assert session.execute("get_user_information_by_email", "not json").startswith("Error")
     assert session.execute("get_current_time", '{"x": "1"}').startswith("Error")
     assert session.execute("delete_everything", "{}").startswith("Error")
+
+
+class FakeSearch:
+    def search(self, query, k=10):
+        return [Document("doc_fees", "Fees", "No annual fee.")]
+
+
+def test_policy_search_needs_no_verification_and_records_sources():
+    session = ToolSession(search=FakeSearch())
+    assert "No annual fee." in call(session, "search_policies", query="fee")
+    assert session.retrieved == {"doc_fees": "Fees"}

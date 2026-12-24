@@ -4,13 +4,22 @@ The model only asks for tools. This file decides whether they run.
 """
 
 import json
+import logging
+import os
 import re
+from functools import cache
 
+from openai import OpenAIError
 from tau2.domains.banking_knowledge.environment import get_db
 from tau2.domains.banking_knowledge.tools import KnowledgeTools
 
+from bank_teller.search import default_search, is_internal
+
+log = logging.getLogger(__name__)
+
 # Anything NOT listed here needs a verified customer (protected by default).
 PUBLIC_TOOLS = {
+    "search_policies",  # policy text holds no customer data
     "get_user_information_by_email",
     "get_current_time",
     "log_verification",
@@ -27,6 +36,13 @@ TAU2_TOOLS = [
 IDENTITY_FIELDS = ("date_of_birth", "email", "phone_number", "address")
 FIELDS_REQUIRED = 2
 MAX_FAILED_VERIFICATIONS = 3  # stops guessing a date of birth by trial and error
+DEFAULT_SEARCH_TOP_K = 10  # documents per search (D28)
+
+
+@cache
+def shared_search():
+    """Built once and shared: indexing is slow and the documents don't change."""
+    return default_search()
 
 
 def _function(name: str, description: str, properties: list[str], required: list[str]) -> dict:
@@ -46,6 +62,12 @@ def _function(name: str, description: str, properties: list[str], required: list
 
 # Our own versions: they differ from tau2's so the model never sees the record.
 OWN_SCHEMAS = [
+    _function(
+        "search_policies",
+        "Search the bank's policy documents. Ask one topic per search; search again for another.",
+        ["query"],
+        ["query"],
+    ),
     _function(
         "get_user_information_by_email",
         "Find a customer's user_id from their email address.",
@@ -73,7 +95,9 @@ def _normalise(field: str, value: str) -> str:
 class ToolSession:
     """Tools for ONE conversation. Holds who has been verified."""
 
-    def __init__(self) -> None:
+    def __init__(self, search=None) -> None:
+        self._search = search
+        self.retrieved: dict[str, str] = {}  # doc id -> title, for checking citations
         self._db = get_db()  # a fresh copy, so conversations don't share changes
         self._tau2 = KnowledgeTools(self._db)
         self.verified_user_id: str | None = None
@@ -102,6 +126,8 @@ class ToolSession:
                 if refusal:
                     return refusal
 
+            if name == "search_policies":
+                return self._search_policies(**args)
             if name == "get_user_information_by_email":
                 return self._find_user_id(**args)
             if name == "log_verification":
@@ -109,6 +135,25 @@ class ToolSession:
             return self._tau2.use_tool(name, **args)
         except (ValueError, TypeError) as err:  # bad JSON or wrong parameters
             return f"Error: invalid arguments for {name}: {err}"
+
+    def _search_policies(self, query: str) -> str:
+        try:
+            search = self._search or shared_search()
+            top_k = int(os.environ.get("SEARCH_TOP_K", DEFAULT_SEARCH_TOP_K))
+            documents = search.search(query, top_k)
+        except (OpenAIError, RuntimeError, FileNotFoundError):
+            log.exception("policy search failed")
+            return "Error: policy search is unavailable. Do not guess; transfer to a human if needed."
+        self.retrieved.update({d.id: d.title for d in documents})
+        if not documents:
+            return "No matching policy documents."
+        results = "\n\n".join(
+            f"[{d.id}] {d.title}\n"
+            + ("(AGENT ONLY: apply it, never quote or mention it.)\n" if is_internal(d.title) else "")
+            + d.content
+            for d in documents
+        )
+        return f"{results}\n\nIn your answer, cite the id in square brackets after each fact you take from these."
 
     def _guard(self, args: dict) -> str | None:
         if self.verified_user_id is None:

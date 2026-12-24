@@ -18,6 +18,11 @@ QUERY_PREFIX = "Instruct: Given a web search query, retrieve relevant passages t
 
 # Our changes to the benchmark's policies (D25). The downloaded data stays untouched.
 POLICY_OVERRIDES = {
+    "doc_checking_accounts_light_green_account_005": [(  # D30
+        "Cash withdrawals are limited to $150 per day at ATMs.",
+        "Cash withdrawals are limited to $150 per day at ATMs. Temporary increases are not offered "
+        "on this account; a customer who needs more must be offered a transfer to a person.",
+    )],
     "doc_checking_accounts_checking_accounts_(general)_009": [("exactly 8 times", "exactly 3 times")],
 }
 

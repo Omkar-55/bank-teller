@@ -59,3 +59,19 @@ def test_citations_keep_only_real_customer_facing_documents():
     text, sources = cite("No fee [doc_a]. Verify first [doc_b]. Made up [doc_z].", retrieved)
     assert text == "No fee [1]. Verify first. Made up."
     assert sources == ("Card fees",)
+
+
+def test_thinking_stays_the_same_for_the_whole_chat(monkeypatch):
+    seen = []
+
+    def fake_chat(messages, **kwargs):
+        seen.append(kwargs["thinking"])
+        return reply("ok")
+
+    monkeypatch.setattr(agent_module, "chat", fake_chat)
+    monkeypatch.setenv("LLM_THINKING", "off")
+    bot = Agent()
+    bot.respond("hi")
+    monkeypatch.setenv("LLM_THINKING", "on")
+    bot.respond("again")
+    assert seen == [False, False]

@@ -47,6 +47,17 @@ class Reply:
     # The assistant message as sent by the provider. Append it to the
     # conversation before the tool results.
     message: dict | None = None
+    # What produced this reply, so it can be saved with the message (D36).
+    model: str = ""
+    thinking: bool = True
+
+
+def default_thinking() -> bool:
+    """The app-wide setting: LLM_THINKING=on (default) or off."""
+    value = os.environ.get("LLM_THINKING", "on").strip().lower()
+    if value not in ("on", "off"):
+        raise LLMError(f"LLM_THINKING must be 'on' or 'off', not {value!r}")
+    return value == "on"
 
 
 @cache
@@ -74,6 +85,7 @@ def chat(
     json_mode: bool = False,
     tools: list[dict] | None = None,
     model: str | None = None,
+    thinking: bool | None = None,
 ) -> Reply:
     """Send messages to the configured model and return a Reply.
 
@@ -82,13 +94,18 @@ def chat(
     json_mode: ask the provider to return parseable JSON (the prompt must
     mention JSON). It does not check keys or values; validate those yourself.
     tools: function descriptions the model may ask to call. Nothing is run here.
+    thinking: reason before answering; if None, uses LLM_THINKING. Don't change
+    it in the middle of a conversation that uses tools (D37).
     Raises LLMTruncatedError if the answer was cut off by max_tokens.
     """
     model = model or os.environ["LLM_MODEL"]  # never hard-coded: model names change
     if max_tokens is None:
         # Environment variables are always strings, so convert to int.
         max_tokens = int(os.environ.get("LLM_MAX_TOKENS", DEFAULT_MAX_TOKENS))
-    extra = {}
+    if thinking is None:
+        thinking = default_thinking()
+    # Sent on every call, so what we record is what was asked for.
+    extra = {"extra_body": {"thinking": {"type": "enabled" if thinking else "disabled"}}}
     if json_mode:
         extra["response_format"] = {"type": "json_object"}
     if tools:
@@ -114,6 +131,8 @@ def chat(
             for c in choice.message.tool_calls or []
         ),
         message=choice.message.model_dump(exclude_none=True),
+        model=model,
+        thinking=thinking,
     )
     if reply.finish_reason == "length":
         raise LLMTruncatedError(

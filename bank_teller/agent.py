@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from openai import OpenAIError
 
-from bank_teller.llm import LLMError, chat
+from bank_teller.llm import LLMError, chat, default_thinking
 from bank_teller.search import is_internal
 from bank_teller.tools import ToolSession
 
@@ -85,7 +85,9 @@ def cite(text: str, retrieved: dict[str, str]) -> tuple[str, tuple[str, ...]]:
 class Agent:
     """One conversation with one customer."""
 
-    def __init__(self, session: ToolSession | None = None) -> None:
+    def __init__(self, session: ToolSession | None = None, thinking: bool | None = None) -> None:
+        # Fixed for the whole chat: switching midway may be rejected (D37).
+        self.thinking = default_thinking() if thinking is None else thinking
         self.session = session or ToolSession()
         self.messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
         self.escalated = False
@@ -100,7 +102,7 @@ class Agent:
 
         for step in range(1, max_steps + 1):
             try:
-                reply = chat(self.messages, tools=tools)
+                reply = chat(self.messages, tools=tools, thinking=self.thinking)
             except (LLMError, OpenAIError):
                 log.exception("model call failed; escalating")
                 return self._escalate()

@@ -99,6 +99,7 @@ def judge(case: dict, answer: str, references: str) -> Verdict:
             request,
             json_mode=True,
             max_tokens=JUDGE_MAX_TOKENS,
+            thinking=True,  # the grader must not change when the agent setting does
             model=os.environ.get("JUDGE_MODEL", DEFAULT_JUDGE_MODEL),
         )
         try:

@@ -149,7 +149,8 @@ class ToolSession:
             return "No matching policy documents."
         results = "\n\n".join(
             f"[{d.id}] {d.title}\n"
-            + ("(AGENT ONLY: apply it, never quote or mention it.)\n" if is_internal(d.title) else "")
+            + ("(AGENT ONLY: tell the customer the facts that answer them, such as times, limits and fees. "
+              "Do not mention this document or your internal steps.)\n" if is_internal(d.title) else "")
             + d.content
             for d in documents
         )

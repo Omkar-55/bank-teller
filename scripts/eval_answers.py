@@ -17,15 +17,16 @@ from pathlib import Path
 
 from bank_teller.agent import Agent
 from bank_teller.grading import grade, judge, leaks
-from bank_teller.search import EXCLUDED_DOCUMENTS
+from bank_teller.search import EXCLUDED_DOCUMENTS, Document, apply_overrides
 from bank_teller.tools import shared_search
 
 DOCS = Path(os.environ.get("TAU2_DATA_DIR", "data")) / "tau2/domains/banking_knowledge/documents"
 
 
 def document(doc_id: str) -> str:
-    d = json.loads((DOCS / f"{doc_id}.json").read_text())
-    return f"### {d['title']}\n{d['content']}"
+    """The policy as the agent sees it, with our overrides applied."""
+    d = apply_overrides(Document(**json.loads((DOCS / f"{doc_id}.json").read_text())))
+    return f"### {d.title}\n{d.content}"
 
 
 def secrets() -> list[str]:

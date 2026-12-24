@@ -1,0 +1,7 @@
+{
+  "about": "Hand grades of one saved run (2026-12-24), graded by Claude. Omkar reviewed the expected answers at a high level; hand confirmation of grades is due before deployment. Used to check the judge.",
+  "grades": {
+    "case_01": "fail", "case_02": "pass", "case_03": "pass", "case_04": "pass", "case_05": "pass",
+    "case_06": "partial", "case_07": "partial", "case_08": "partial", "case_09": "pass", "case_10": "pass"
+  }
+}

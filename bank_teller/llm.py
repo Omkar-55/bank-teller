@@ -73,6 +73,7 @@ def chat(
     max_tokens: int | None = None,
     json_mode: bool = False,
     tools: list[dict] | None = None,
+    model: str | None = None,
 ) -> Reply:
     """Send messages to the configured model and return a Reply.
 
@@ -83,7 +84,7 @@ def chat(
     tools: function descriptions the model may ask to call. Nothing is run here.
     Raises LLMTruncatedError if the answer was cut off by max_tokens.
     """
-    model = os.environ["LLM_MODEL"]  # never hard-coded: model names change
+    model = model or os.environ["LLM_MODEL"]  # never hard-coded: model names change
     if max_tokens is None:
         # Environment variables are always strings, so convert to int.
         max_tokens = int(os.environ.get("LLM_MAX_TOKENS", DEFAULT_MAX_TOKENS))

@@ -10,8 +10,10 @@ from dataclasses import dataclass
 
 from openai import OpenAIError
 
+from bank_teller.audit import AuditEntry, audit_entry
 from bank_teller.llm import LLMError, chat, default_thinking
 from bank_teller.search import is_internal
+from bank_teller.store import Conversation, Message
 from bank_teller.tools import ToolSession
 
 log = logging.getLogger(__name__)
@@ -91,12 +93,40 @@ class Agent:
         self.session = session or ToolSession()
         self.messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
         self.escalated = False
+        # What this run added, for saving.
+        self.new_messages: list[Message] = []
+        self.audit: list[AuditEntry] = []
+
+    @classmethod
+    def restore(cls, saved: Conversation, session: ToolSession | None = None) -> "Agent":
+        """Rebuild the agent for a saved chat."""
+        agent = cls(session, thinking=saved.thinking)
+        agent.messages += saved.history
+        agent.escalated = saved.escalated
+        agent.session.verified_user_id = saved.user_id
+        agent.session.failed_verifications = saved.failed_verifications
+        agent.session.retrieved.update(saved.retrieved_docs)
+        return agent
+
+    def save_to(self, saved: Conversation) -> None:
+        saved.escalated = self.escalated
+        saved.user_id = self.session.verified_user_id
+        saved.failed_verifications = self.session.failed_verifications
+        saved.retrieved_docs = dict(self.session.retrieved)
+        saved.new_messages += self.new_messages
+        saved.audit += self.audit
+        self.new_messages, self.audit = [], []
+
+    def _add(self, payload: dict, content: str = "", **details) -> None:
+        """Keep a message for the model (messages) and for saving (new_messages)."""
+        self.messages.append(payload)
+        self.new_messages.append(Message(payload, content, **details))
 
     def respond(self, customer_message: str) -> AgentReply:
         """Answer one customer message. Always returns something to show them."""
+        self._add({"role": "user", "content": customer_message}, customer_message)
         if self.escalated:
-            return AgentReply(HANDOFF_MESSAGE, escalated=True)
-        self.messages.append({"role": "user", "content": customer_message})
+            return self._escalate()
         max_steps = int(os.environ.get("AGENT_MAX_STEPS", DEFAULT_MAX_STEPS))
         tools = self.session.schemas()
 
@@ -106,14 +136,25 @@ class Agent:
             except (LLMError, OpenAIError):
                 log.exception("model call failed; escalating")
                 return self._escalate()
-            self.messages.append(reply.message)
-
-            if not reply.tool_calls:
-                if not reply.text.strip():
-                    log.warning("empty answer from the model; escalating")
-                    return self._escalate()
+            answer = None
+            if not reply.tool_calls and reply.text.strip():
                 text, sources = cite(reply.text, self.session.retrieved)
-                return AgentReply(text, sources=sources)
+                answer = AgentReply(text, sources=sources)
+            self._add(
+                reply.message,
+                answer.text if answer else reply.text,
+                citations=answer.sources if answer else (),
+                model=reply.model,
+                thinking=reply.thinking,
+                prompt_tokens=reply.prompt_tokens,
+                completion_tokens=reply.completion_tokens,
+                latency_s=reply.latency_s,
+            )
+            if answer:
+                return answer
+            if not reply.tool_calls:
+                log.warning("empty answer from the model; escalating")
+                return self._escalate()
 
             transferred = False
             for call in reply.tool_calls:
@@ -123,7 +164,8 @@ class Agent:
                     "step=%d tool=%s refused=%s",
                     step, call.name, result.startswith(("Refused", "Error")),
                 )
-                self.messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+                self.audit.append(audit_entry(call.name, call.arguments, result))
+                self._add({"role": "tool", "tool_call_id": call.id, "content": result}, result)
                 if call.name == "transfer_to_human_agents" and result.startswith("Transfer successful"):
                     transferred = True
             if transferred:
@@ -134,6 +176,7 @@ class Agent:
 
     def _escalate(self) -> AgentReply:
         self.escalated = True
+        self._add({"role": "assistant", "content": HANDOFF_MESSAGE}, HANDOFF_MESSAGE)
         return AgentReply(HANDOFF_MESSAGE, escalated=True)
 
 

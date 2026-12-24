@@ -45,3 +45,7 @@ create table if not exists audit_log (
 );
 
 create index if not exists audit_log_by_conversation on audit_log (conversation_id, id);
+
+-- Added for the chat store: a reloaded chat keeps its thinking setting (D37).
+alter table conversations
+    add column if not exists thinking boolean not null default true;

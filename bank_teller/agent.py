@@ -5,11 +5,13 @@ Chat with it: uv run --env-file .env python -m bank_teller.agent
 
 import logging
 import os
+import re
 from dataclasses import dataclass
 
 from openai import OpenAIError
 
 from bank_teller.llm import LLMError, chat
+from bank_teller.search import is_internal
 from bank_teller.tools import ToolSession
 
 log = logging.getLogger(__name__)
@@ -23,10 +25,19 @@ HANDOFF_MESSAGE = (
 
 SYSTEM_PROMPT = (
     "You are a bank's customer support agent. "
-    "Before discussing anything about an account, verify the customer: find them by email, "
+    "General questions about how products and policies work need no verification: answer them "
+    "from search_policies. "
+    "Before looking up or changing anything on the customer's own account, verify them: find them by email, "
     "then check 2 of date of birth, email, phone number and address. "
-    "Only state facts that a tool returned. You do not have the bank's policy documents yet, "
-    "so never guess a policy, fee or timeline. "
+    "Only state facts that a tool returned. For any policy, fee, limit or timeline, "
+    "use search_policies first and never guess. After a statement that comes from a document, "
+    "cite it with its id in square brackets, like [doc_example_001]. Cite only the documents "
+    "you actually used. Never quote internal procedures, tool names or codes to the customer. "
+    "Offer only what your tools can actually do. You cannot file disputes, freeze, block, close "
+    "or replace cards, move money or change account details, so never offer to. The only account "
+    "information you can look up is which credit cards a verified customer has: you cannot see "
+    "transactions, balances of bank accounts or account limits, so never offer to check them. Instead, say how "
+    "the customer can do it themselves if a policy says how, or offer to transfer them to a person. "
     "If you cannot resolve the request with your tools, or the customer asks for a person, "
     "transfer to a human."
 )
@@ -36,6 +47,29 @@ SYSTEM_PROMPT = (
 class AgentReply:
     text: str
     escalated: bool = False
+    sources: tuple[str, ...] = ()  # titles of the cited documents, in citation order
+
+
+def cite(text: str, retrieved: dict[str, str]) -> tuple[str, tuple[str, ...]]:
+    """Turn [doc_id] markers into [1], [2] and collect their titles.
+
+    Markers for documents that were never retrieved (made up) and for internal
+    procedures are removed, so the customer only sees real, shareable sources.
+    """
+    numbers: dict[str, int] = {}
+
+    def number(match: re.Match) -> str:
+        marks = ""
+        for doc_id in (part.strip() for part in match.group(1).split(",")):
+            title = retrieved.get(doc_id)
+            if title is None:
+                log.warning("answer cited a document that was not retrieved")
+            elif not is_internal(title):
+                marks += f"[{numbers.setdefault(doc_id, len(numbers) + 1)}]"
+        return f" {marks}" if marks else ""
+
+    text = re.sub(r"[ \t]*\[(doc_[^\]]+)\]", number, text)
+    return text, tuple(retrieved[doc_id] for doc_id in numbers)
 
 
 class Agent:
@@ -66,7 +100,8 @@ class Agent:
                 if not reply.text.strip():
                     log.warning("empty answer from the model; escalating")
                     return self._escalate()
-                return AgentReply(reply.text)
+                text, sources = cite(reply.text, self.session.retrieved)
+                return AgentReply(text, sources=sources)
 
             transferred = False
             for call in reply.tool_calls:
@@ -103,7 +138,10 @@ def main() -> None:
         if text.lower() in {"quit", "exit"}:
             break
         if text:
-            print(f"\nteller> {agent.respond(text).text}")
+            answer = agent.respond(text)
+            print(f"\nteller> {answer.text}")
+            for n, title in enumerate(answer.sources, start=1):
+                print(f"  [{n}] {title}")
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 import pytest
 
 from bank_teller import agent as agent_module
-from bank_teller.agent import Agent
+from bank_teller.agent import Agent, cite
 from bank_teller.llm import LLMTruncatedError, Reply, ToolCall
 
 
@@ -52,3 +52,10 @@ def test_transfer_tool_escalates(monkeypatch):
 def test_failure_or_empty_answer_escalates(monkeypatch, bad):
     fake_model(monkeypatch, bad)
     assert Agent().respond("hi").escalated
+
+
+def test_citations_keep_only_real_customer_facing_documents():
+    retrieved = {"doc_a": "Card fees", "doc_b": "Internal: Closing a card"}
+    text, sources = cite("No fee [doc_a]. Verify first [doc_b]. Made up [doc_z].", retrieved)
+    assert text == "No fee [1]. Verify first. Made up."
+    assert sources == ("Card fees",)

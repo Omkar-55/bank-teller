@@ -36,7 +36,7 @@ TAU2_TOOLS = [
 IDENTITY_FIELDS = ("date_of_birth", "email", "phone_number", "address")
 FIELDS_REQUIRED = 2
 MAX_FAILED_VERIFICATIONS = 3  # stops guessing a date of birth by trial and error
-DEFAULT_SEARCH_TOP_K = 10  # documents per search (D28)
+DEFAULT_SEARCH_TOP_K = 5  # documents per search (D44)
 
 
 @cache

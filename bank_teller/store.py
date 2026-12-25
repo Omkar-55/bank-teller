@@ -13,6 +13,7 @@ import uuid
 from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 import psycopg
 from psycopg.rows import dict_row
@@ -61,9 +62,14 @@ class MemoryStore:
         self.chats: dict[str, Conversation] = {}
         self.audit_log: dict[str, list[AuditEntry]] = defaultdict(list)
         self._locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
+        self._sent: list[datetime] = []  # when each customer message was saved
 
     def ping(self) -> None:
         """Nothing to reach: the chats live in this program."""
+
+    def messages_since(self, start: datetime) -> int:
+        """How many customer messages were saved since then."""
+        return sum(at >= start for at in self._sent)
 
     @contextmanager
     def open(self, conversation_id: str | None, *, thinking: bool = True):
@@ -74,6 +80,7 @@ class MemoryStore:
             chat = copy.deepcopy(self.chats.get(cid)) or Conversation(cid, thinking)
             yield chat
             chat.history += [m.payload for m in chat.new_messages]
+            self._sent += [datetime.now(UTC) for m in chat.new_messages if m.role == "user"]
             self.audit_log[cid] += chat.audit
             chat.new_messages, chat.audit = [], []
             self.chats[cid] = chat
@@ -87,6 +94,13 @@ class PostgresStore:
         """Raises if the database doesn't answer (D41)."""
         with psycopg.connect(self._url, connect_timeout=5) as conn:
             conn.execute("select 1")
+
+    def messages_since(self, start: datetime) -> int:
+        """How many customer messages were saved since then."""
+        with psycopg.connect(self._url, connect_timeout=30) as conn:
+            return conn.execute(
+                "select count(*) from messages where role = 'user' and created_at >= %s", (start,)
+            ).fetchone()[0]
 
     @contextmanager
     def open(self, conversation_id: str | None, *, thinking: bool = True):

@@ -4,9 +4,10 @@ import logging
 import os
 from functools import lru_cache
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from bank_teller.limits import RateLimited, VisitorLimit, check_daily_limit
 from bank_teller.service import handle_message
 from bank_teller.store import MemoryStore, PostgresStore, UnknownConversation
 
@@ -38,6 +39,19 @@ def get_store() -> MemoryStore | PostgresStore:
     return PostgresStore(url) if url else MemoryStore()
 
 
+visitor_limit = VisitorLimit()
+
+
+def limit_chat(request: Request, store=Depends(get_store)) -> None:
+    """Runs before /chat: refuses with 429 before any tokens are spent."""
+    try:
+        # Behind a hosting proxy this must be set up to see the real address (M9).
+        visitor_limit.check(request.client.host)
+        check_daily_limit(store)
+    except RateLimited as err:
+        raise HTTPException(429, detail=str(err), headers={"Retry-After": str(err.retry_after)}) from None
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     """Is the app running? Deliberately checks nothing else (D40)."""
@@ -57,7 +71,7 @@ def ready(store=Depends(get_store)) -> dict[str, str]:
 
 
 # Plain "def", not "async def": the model call blocks, so FastAPI runs it on a worker thread.
-@app.post("/chat")
+@app.post("/chat", dependencies=[Depends(limit_chat)])
 def chat(request: ChatRequest, store=Depends(get_store)) -> ChatResponse:
     try:
         conversation_id, answer = handle_message(store, request.conversation_id, request.message)

@@ -2,7 +2,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from bank_teller import agent as agent_module
-from bank_teller.api import app, get_store
+from bank_teller.api import app, get_store, visitor_limit
+from bank_teller.limits import RateLimited, VisitorLimit
 from bank_teller.llm import Reply
 from bank_teller.store import MemoryStore
 
@@ -19,6 +20,7 @@ def client_with(store):
 
 def teardown_function():
     app.dependency_overrides.clear()
+    visitor_limit.reset()
 
 
 def test_health_does_not_touch_the_store():
@@ -62,3 +64,34 @@ def test_chat_unknown_conversation():
 )
 def test_chat_rejects_bad_requests(body):
     assert client_with(MemoryStore()).post("/chat", json=body).status_code == 422
+
+
+def test_visitor_is_limited_per_minute(monkeypatch):
+    fake_model(monkeypatch, "Hello")
+    monkeypatch.setenv("CHAT_PER_MINUTE", "2")
+    client = client_with(MemoryStore())
+    codes = [client.post("/chat", json={"message": "hi"}).status_code for _ in range(3)]
+    assert codes == [200, 200, 429]
+    assert client.get("/health").status_code == 200
+
+
+def test_daily_limit_covers_everyone(monkeypatch):
+    fake_model(monkeypatch, "Hello")
+    monkeypatch.setenv("CHAT_PER_DAY", "1")
+    client = client_with(MemoryStore())
+    assert client.post("/chat", json={"message": "hi"}).status_code == 200
+    visitor_limit.reset()  # as if someone else were asking
+    refused = client.post("/chat", json={"message": "hi"})
+    assert refused.status_code == 429
+    assert int(refused.headers["Retry-After"]) > 0
+
+
+def test_visitor_can_return_after_a_minute(monkeypatch):
+    monkeypatch.setenv("CHAT_PER_MINUTE", "1")
+    now = [0.0]
+    limit = VisitorLimit(clock=lambda: now[0])
+    limit.check("a")
+    with pytest.raises(RateLimited):
+        limit.check("a")
+    now[0] = 60.0
+    limit.check("a")

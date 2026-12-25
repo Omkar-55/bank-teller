@@ -62,6 +62,9 @@ class MemoryStore:
         self.audit_log: dict[str, list[AuditEntry]] = defaultdict(list)
         self._locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
 
+    def ping(self) -> None:
+        """Nothing to reach: the chats live in this program."""
+
     @contextmanager
     def open(self, conversation_id: str | None, *, thinking: bool = True):
         if conversation_id is not None and conversation_id not in self.chats:
@@ -79,6 +82,11 @@ class MemoryStore:
 class PostgresStore:
     def __init__(self, url: str) -> None:
         self._url = url
+
+    def ping(self) -> None:
+        """Raises if the database doesn't answer (D41)."""
+        with psycopg.connect(self._url, connect_timeout=5) as conn:
+            conn.execute("select 1")
 
     @contextmanager
     def open(self, conversation_id: str | None, *, thinking: bool = True):

@@ -5,7 +5,7 @@ import os
 from openai import OpenAI
 
 DEFAULT_EMBED_MODEL = "qwen/qwen3-embedding-8b"
-BATCH_SIZE = 64
+BATCH_SIZE = 32  # 64 policy documents at once gets a 404 from OpenRouter
 
 
 def embed_model() -> str:

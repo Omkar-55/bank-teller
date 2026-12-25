@@ -1,0 +1,7 @@
+# Send nothing to the build except what is listed, so .env can never get in.
+*
+!pyproject.toml
+!uv.lock
+!bank_teller
+!scripts/fetch_data.sh
+**/__pycache__

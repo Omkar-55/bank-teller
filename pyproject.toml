@@ -3,6 +3,7 @@ name = "bank-teller"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "fastapi>=0.168.3",
     "numpy>=2.5.5",
     "openai>=3.74.1",
     "psycopg[binary]>=3.3.11",
@@ -10,6 +11,7 @@ dependencies = [
     "rank-bm25>=0.2.2",
     "requests>=2.34.2",
     "tau2",
+    "uvicorn[standard]>=0.58.0",
 ]
 
 [tool.uv.sources]

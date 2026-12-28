@@ -43,6 +43,7 @@ TAU2_TOOLS = [
 ALL_ACCOUNTS = "get_all_user_accounts_by_user_id_3847"
 DEBIT_CARDS = "get_debit_cards_by_account_id_7823"
 BANK_TRANSACTIONS = "get_bank_account_transactions_9173"
+DEBIT_DISPUTES = "get_debit_dispute_status_7483"
 # These take an account id, so the guard checks who owns the account.
 ACCOUNT_TOOLS = {DEBIT_CARDS, BANK_TRANSACTIONS}
 SECRET_CARD_FIELDS = ("cvv",)  # never shown to the model
@@ -116,6 +117,13 @@ OWN_SCHEMAS = [
     _function(
         ALL_ACCOUNTS,
         "List the verified customer's checking, savings and credit card accounts with balances.",
+        ["user_id"],
+        ["user_id"],
+    ),
+    _function(
+        DEBIT_DISPUTES,
+        "List the verified customer's debit card disputes. Check this before proposing a new one: each "
+        "account has a limit on open disputes.",
         ["user_id"],
         ["user_id"],
     ),

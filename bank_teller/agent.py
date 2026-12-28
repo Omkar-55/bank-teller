@@ -80,6 +80,7 @@ STATUS = {
     "log_verification": "Confirming your identity",
     "get_all_user_accounts_by_user_id_3847": "Finding your accounts",
     "get_debit_cards_by_account_id_7823": "Checking your cards",
+    "get_debit_dispute_status_7483": "Checking your disputes",
     "get_bank_account_transactions_9173": "Reading recent activity",
     "get_credit_card_transactions_by_user": "Reading recent activity",
     "propose_actions": "Preparing your options",

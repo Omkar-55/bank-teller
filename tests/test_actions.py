@@ -135,3 +135,45 @@ def test_stream_ends_with_the_same_shape_as_chat(monkeypatch):
         app.dependency_overrides.clear()
         visitor_limit.reset()
     assert "event: done" in body and '"reply": "Hello"' in body
+
+
+def valeria():
+    session = ToolSession()
+    session.verified_user_id = "a7c2f85d91"  # already has one open dispute on the Light Blue account
+    return session
+
+
+def dispute(transaction_id, card_id="dbc_82b5d1a6f3"):
+    return {"tool": actions.DISPUTE_DEBIT, "arguments": {
+        **PLAN[0]["arguments"], "transaction_id": transaction_id, "card_id": card_id}}
+
+
+TECHWORLD, EVERYONEPAY = "btxn_c2g7f43h6g89", "btxn_b1f6e32g5f78"
+
+
+def test_open_disputes_count_against_the_account_limit():
+    session = valeria()
+    assert propose(session, [dispute(TECHWORLD)]) == ""  # the second of two
+    refusal = propose(valeria(), [dispute(TECHWORLD), dispute(EVERYONEPAY)])
+    assert refusal.startswith("Refused") and "allows 2 open disputes" in refusal
+
+
+def test_the_same_charge_cannot_be_disputed_twice():
+    session = valeria()
+    refusal = propose(session, [dispute(TECHWORLD), dispute(TECHWORLD)])
+    assert "already been disputed" in refusal
+    assert session.pending is None
+
+
+def test_a_charge_older_than_60_days_is_refused():
+    session = valeria()
+    session._db.bank_account_transaction_history.data[TECHWORLD]["date"] = "09/01/2025"
+    assert "days old" in propose(session, [dispute(TECHWORLD)])
+
+
+def test_disputes_are_only_listed_for_the_verified_customer():
+    session = valeria()
+    mine = session.execute("get_debit_dispute_status_7483", json.dumps({"user_id": "a7c2f85d91"}))
+    assert "dsp_5a5e134f5b86" in mine
+    other = session.execute("get_debit_dispute_status_7483", json.dumps({"user_id": SARAH}))
+    assert other.startswith("Refused")

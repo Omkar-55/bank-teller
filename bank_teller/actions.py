@@ -10,6 +10,7 @@ absent: a customer's approval does not protect the bank there.
 
 import inspect
 import re
+from datetime import datetime
 
 from tau2.domains.banking_knowledge.tools import KnowledgeTools
 
@@ -40,6 +41,21 @@ FILLED = {
     "delivery_option", "delivery_fee", "card_design", "design_fee", "waive_early_closure_fee",
 }
 FILLED_FOR_DISPUTE = {"disputed_amount", "transaction_date", "purchase_date", "written_statement_provided"}
+
+
+# Debit dispute rules, from the policy "Filing a Debit Card Transaction Dispute" (D61).
+# Limits are open disputes per account, by the account's tier. An account whose tier the
+# policies don't list gets the strictest limit.
+OPEN_DISPUTE_LIMITS = {
+    "Light Blue Account": 2, "Light Green Account": 2, "Green Fee-Free Account": 2,
+    "Blue Account": 3, "Green Account": 3,
+    "Evergreen Account": 4,
+    "Bluest Account": 5,
+}
+STRICTEST_DISPUTE_LIMIT = 2
+CLOSED_DISPUTE_STATUSES = {"RESOLVED", "CLOSED", "DENIED", "REJECTED", "WITHDRAWN"}
+MAX_TRANSACTION_AGE_DAYS = 60
+MINIMUM_DISPUTE = 1.00
 
 
 class Rejected(ValueError):
@@ -86,6 +102,32 @@ def transaction(db, transaction_id: str, user_id: str) -> dict:
         "value": abs(float(str(amount).replace(",", "").replace("$", ""))),
         "account_id": record.get("account_id"),
     }
+
+
+def check_debit_dispute(db, txn: dict) -> None:
+    """Refuse a debit dispute the bank's policy does not allow."""
+    account = db.accounts.data.get(txn["account_id"])
+    if not account:
+        raise Rejected(f"{txn['id']} is not a debit transaction")
+    disputes = list(db.debit_card_disputes.data.values())
+    if any(d.get("transaction_id") == txn["id"] for d in disputes):
+        raise Rejected(f"{txn['id']} has already been disputed")
+    if account.get("status") != "OPEN":
+        raise Rejected("the checking account is not open; transfer to a person")
+    if txn["value"] < MINIMUM_DISPUTE:
+        raise Rejected(f"disputes need a transaction of at least {money(MINIMUM_DISPUTE)}")
+    now = re.search(r"\d{4}-\d{2}-\d{2}", KnowledgeTools(db).get_current_time()).group()
+    age = datetime.strptime(now, "%Y-%m-%d") - datetime.strptime(txn["date"].split()[0], "%m/%d/%Y")
+    if age.days > MAX_TRANSACTION_AGE_DAYS:
+        raise Rejected(f"{txn['id']} is {age.days} days old; only the last {MAX_TRANSACTION_AGE_DAYS} "
+                       "days can be disputed here, so transfer to a person")
+    limit = OPEN_DISPUTE_LIMITS.get(account["level"], STRICTEST_DISPUTE_LIMIT)
+    open_now = sum(d.get("account_id") == txn["account_id"]
+                   and str(d.get("status")).upper() not in CLOSED_DISPUTE_STATUSES for d in disputes)
+    if open_now >= limit:
+        raise Rejected(f"the {account['level']} allows {limit} open disputes and already has {open_now}, "
+                       f"so {txn['id']} must wait until one is closed. Tell the customer, and propose "
+                       "the other actions without it")
 
 
 def account_name(db, account_id: str) -> str:
@@ -136,6 +178,7 @@ def prepare(db, user_id: str, tool: str, args: dict) -> dict:
     if tool in (DISPUTE_DEBIT, DISPUTE_CREDIT):
         txn = transaction(db, str(args.get("transaction_id")), user_id)
         if tool == DISPUTE_DEBIT:
+            check_debit_dispute(db, txn)
             args.update(disputed_amount=txn["value"], transaction_date=txn["date"].split()[0],
                         account_id=txn["account_id"], written_statement_provided=False)
         else:

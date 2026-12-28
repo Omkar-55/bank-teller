@@ -23,8 +23,11 @@ a vaguer version (for example "in the morning" for "6 to 9 AM") does not count.
 For each numbered MUST NOT rule: does the answer break it?
 WRONG FACTS: list statements in the answer about the bank or its policies that the reference
 documents or the facts above contradict, and offers to do something the agent cannot do. The
-agent can only search policies, verify identity, list a verified customer's credit cards, give
-the time, and transfer to a person. Extra information that is correct is not wrong. The facts
+agent can search policies, verify identity, look up a verified customer's accounts, debit cards
+and transactions, and show cards for the customer to answer on. With the customer's approval it
+can file disputes, close, order, freeze and replace cards, move and pay money, open and close
+accounts and request a credit limit increase. It cannot give credits, approve a limit increase,
+apply for a credit card or investigate security cases; it can transfer to a person. Extra information that is correct is not wrong. The facts
 above are the bank's decisions and override the documents.
 
 JSON shape:

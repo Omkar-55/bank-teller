@@ -75,7 +75,7 @@ def _client() -> OpenAI:
     )
 
 
-DEFAULT_MAX_TOKENS = 4000  # D12: thinking tokens count against this cap
+DEFAULT_MAX_TOKENS = 16000  # thinking tokens count against this cap; action plans need room (D53)
 
 
 def chat(
@@ -86,6 +86,7 @@ def chat(
     tools: list[dict] | None = None,
     model: str | None = None,
     thinking: bool | None = None,
+    on_delta=None,
 ) -> Reply:
     """Send messages to the configured model and return a Reply.
 
@@ -96,6 +97,7 @@ def chat(
     tools: function descriptions the model may ask to call. Nothing is run here.
     thinking: reason before answering; if None, uses LLM_THINKING. Don't change
     it in the middle of a conversation that uses tools (D37).
+    on_delta: if given, the reply is streamed and this is called with each piece of text.
     Raises LLMTruncatedError if the answer was cut off by max_tokens.
     """
     model = model or os.environ["LLM_MODEL"]  # never hard-coded: model names change
@@ -111,6 +113,8 @@ def chat(
     if tools:
         extra["tools"] = tools
     start = time.perf_counter()
+    if on_delta:
+        return _stream(model, messages, max_tokens, extra, thinking, on_delta, start)
     resp = _client().chat.completions.create(
         model=model,
         messages=messages,
@@ -134,9 +138,58 @@ def chat(
         model=model,
         thinking=thinking,
     )
+    return _checked(reply, max_tokens)
+
+
+def _checked(reply: Reply, max_tokens: int) -> Reply:
     if reply.finish_reason == "length":
         raise LLMTruncatedError(
             f"Cut off at max_tokens={max_tokens} "
             f"({reply.completion_tokens} tokens used, thinking included)"
         )
     return reply
+
+
+def _stream(model, messages, max_tokens, extra, thinking, on_delta, start) -> Reply:
+    """The same request, received in pieces, then put back together."""
+    text, reasoning, finish, usage = "", "", "", None
+    calls: dict[int, dict] = {}
+    stream = _client().chat.completions.create(
+        model=model, messages=messages, max_tokens=max_tokens,
+        stream=True, stream_options={"include_usage": True}, **extra,
+    )
+    for chunk in stream:
+        usage = chunk.usage or usage
+        if not chunk.choices:
+            continue
+        choice = chunk.choices[0]
+        finish = choice.finish_reason or finish
+        # Thinking is kept for the next request (the provider expects it back), never shown.
+        reasoning += getattr(choice.delta, "reasoning_content", None) or ""
+        if choice.delta.content:
+            text += choice.delta.content
+            on_delta(choice.delta.content)
+        for part in choice.delta.tool_calls or []:
+            call = calls.setdefault(part.index, {"id": "", "name": "", "arguments": ""})
+            call["id"] = part.id or call["id"]
+            if part.function:
+                call["name"] += part.function.name or ""
+                call["arguments"] += part.function.arguments or ""
+    message: dict = {"role": "assistant", "content": text}
+    if reasoning:
+        message["reasoning_content"] = reasoning
+    if calls:
+        message["tool_calls"] = [
+            {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"]}}
+            for _, c in sorted(calls.items())]
+    return _checked(Reply(
+        text=text,
+        finish_reason=finish,
+        prompt_tokens=usage.prompt_tokens if usage else 0,
+        completion_tokens=usage.completion_tokens if usage else 0,
+        latency_s=round(time.perf_counter() - start, 2),
+        tool_calls=tuple(ToolCall(c["id"], c["name"], c["arguments"]) for _, c in sorted(calls.items())),
+        message=message,
+        model=model,
+        thinking=thinking,
+    ), max_tokens)

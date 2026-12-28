@@ -50,6 +50,8 @@ class Conversation:
     failed_verifications: int = 0
     escalated: bool = False
     retrieved_docs: dict[str, str] = field(default_factory=dict)
+    bank_actions: list[dict] = field(default_factory=list)  # approved changes to the bank
+    pending: dict | None = None  # the card waiting for an answer
     history: list[dict] = field(default_factory=list)  # saved payloads, oldest first
     new_messages: list[Message] = field(default_factory=list)  # added this turn
     audit: list[AuditEntry] = field(default_factory=list)  # added this turn
@@ -137,14 +139,17 @@ class PostgresStore:
             failed_verifications=row["failed_verifications"],
             escalated=row["escalated"],
             retrieved_docs=row["retrieved_docs"],
+            bank_actions=row["bank_actions"],
+            pending=row["pending"],
             history=[m["payload"] for m in history],
         )
 
     def _save(self, conn, chat: Conversation) -> None:
         conn.execute(
             "update conversations set user_id = %s, failed_verifications = %s, escalated = %s,"
-            " retrieved_docs = %s where id = %s",
-            (chat.user_id, chat.failed_verifications, chat.escalated, Jsonb(chat.retrieved_docs), chat.id),
+            " retrieved_docs = %s, bank_actions = %s, pending = %s where id = %s",
+            (chat.user_id, chat.failed_verifications, chat.escalated, Jsonb(chat.retrieved_docs),
+             Jsonb(chat.bank_actions), Jsonb(chat.pending) if chat.pending else None, chat.id),
         )
         for m in chat.new_messages:
             conn.execute(

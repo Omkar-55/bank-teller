@@ -42,6 +42,10 @@ def audit_entry(tool: str, arguments: str, result: str) -> AuditEntry:
     user_id = args.get("user_id")
     if isinstance(user_id, str) and _USER_ID.fullmatch(user_id):
         details["user_id"] = user_id
+    for key in ("account_id", "credit_card_account_id", "card_id", "transaction_id"):
+        value = args.get(key)
+        if isinstance(value, str) and _USER_ID.fullmatch(value):
+            details[key] = value
     if tool == "log_verification":
         # Which details were checked, never their values.
         details["fields_checked"] = [f for f in IDENTITY_FIELDS if args.get(f)]

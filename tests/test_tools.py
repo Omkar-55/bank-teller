@@ -80,3 +80,38 @@ def test_policy_search_needs_no_verification_and_records_sources():
     session = ToolSession(search=FakeSearch())
     assert "No annual fee." in call(session, "search_policies", query="fee")
     assert session.retrieved == {"doc_fees": "Fees"}
+
+
+CARDS_TOOL = "get_debit_cards_by_account_id_7823"
+HISTORY_TOOL = "get_bank_account_transactions_9173"
+
+
+def account_of(session, user_id, mine=True):
+    """A checking account that does (or does not) belong to this customer."""
+    return next(a["account_id"] for a in session._db.accounts.data.values()
+                if a["class"] == "checking" and (a["user_id"] == user_id) is mine)
+
+
+@pytest.fixture
+def account_holder(session):
+    user_id = "cec8333d41"
+    return session._db.users.data[user_id]
+
+
+@pytest.mark.parametrize("tool", [CARDS_TOOL, HISTORY_TOOL])
+def test_account_tools_need_verification_and_ownership(session, account_holder, tool):
+    mine = account_of(session, account_holder["user_id"])
+    theirs = account_of(session, account_holder["user_id"], mine=False)
+    assert call(session, tool, account_id=mine).startswith("Refused")
+    verify(session, account_holder)
+    assert not call(session, tool, account_id=mine).startswith(("Refused", "Error"))
+    assert call(session, tool, account_id=theirs).startswith("Refused")
+    assert call(session, tool, account_id="chk_nope").startswith("Refused")
+    assert call(session, tool).startswith("Error")
+
+
+def test_debit_cards_never_include_the_cvv(session, account_holder):
+    verify(session, account_holder)
+    result = call(session, CARDS_TOOL, account_id=account_of(session, account_holder["user_id"]))
+    assert "last_4" in result
+    assert "cvv" not in result.lower()

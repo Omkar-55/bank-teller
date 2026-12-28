@@ -7,7 +7,7 @@ from collections import deque
 from datetime import UTC, datetime, timedelta
 
 DEFAULT_PER_MINUTE = 10  # per visitor
-DEFAULT_PER_DAY = 200  # all visitors together
+DEFAULT_PER_DAY = 50  # all visitors together; this is the spending cap (D60)
 
 
 class RateLimited(Exception):

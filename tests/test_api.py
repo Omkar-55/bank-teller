@@ -48,7 +48,7 @@ def test_chat_starts_and_continues_a_conversation(monkeypatch):
     fake_model(monkeypatch, "Hello")
     client = client_with(MemoryStore())
     first = client.post("/chat", json={"message": "hi"}).json()
-    assert first == {"conversation_id": first["conversation_id"], "reply": "Hello", "sources": [], "escalated": False}
+    assert first == {"conversation_id": first["conversation_id"], "reply": "Hello", "sources": [], "escalated": False, "components": []}
     second = client.post("/chat", json={"message": "again", "conversation_id": first["conversation_id"]})
     assert second.json()["conversation_id"] == first["conversation_id"]
 

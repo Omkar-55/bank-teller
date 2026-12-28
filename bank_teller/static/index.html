@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bank Teller · Rho-Bank (fictional demo)</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <aside class="side left">
+    <p class="brand">Rho-Bank support <small>Fictional demo</small></p>
+    <button class="plain strong" id="new">New conversation</button>
+    <p class="label">Open requests</p>
+    <p class="muted">Disputes and card orders stay here until they're settled.</p>
+    <p class="label">Conversations</p>
+    <button class="plain" disabled>Direct deposit timing</button>
+    <button class="plain" disabled>Changing a PIN</button>
+    <p class="label">Ask about an account</p>
+    <button class="plain" disabled>Checking</button>
+    <button class="plain" disabled>Credit card</button>
+    <p class="muted small">Greyed items are coming later.</p>
+  </aside>
+
+  <main>
+    <header>
+      <span id="title">Support conversation</span>
+      <button class="plain" id="person">Talk to a person</button>
+    </header>
+    <div id="scroller">
+      <div id="thread">
+        <section id="home">
+          <h1>What do you need help with?</h1>
+          <p class="muted">This is a demo with made-up customers and data. Don't type real details.</p>
+          <div id="starters"></div>
+        </section>
+      </div>
+    </div>
+    <form id="composer">
+      <textarea id="input" rows="1" maxlength="2000" placeholder="Write a message" aria-label="Message"></textarea>
+      <button class="primary" id="send">Send</button>
+    </form>
+  </main>
+
+  <aside class="side right">
+    <p class="label">Your record</p>
+    <div id="record"><p class="muted">Each thing we sort out will be listed here.</p></div>
+    <p class="label">Policies used</p>
+    <ul id="sources"></ul>
+  </aside>
+
+  <script src="app.js"></script>
+</body>
+</html>

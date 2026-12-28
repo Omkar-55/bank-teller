@@ -3,10 +3,11 @@
 Chat with it: uv run --env-file .env python -m bank_teller.agent
 """
 
+import json
 import logging
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from openai import OpenAIError
 
@@ -14,11 +15,13 @@ from bank_teller.audit import AuditEntry, audit_entry
 from bank_teller.llm import LLMError, chat, default_thinking
 from bank_teller.search import is_internal
 from bank_teller.store import Conversation, Message
-from bank_teller.tools import ToolSession
+from bank_teller.tools import UI_TOOLS, ToolSession
 
 log = logging.getLogger(__name__)
 
 DEFAULT_MAX_STEPS = 10  # model calls per customer message (D21)
+WRAP_UP_STEPS = 3  # warn the model this many calls before the limit
+WRAP_UP = "\n\n(APP NOTE: you are nearly out of steps. Stop searching and answer now with what you have.)"
 
 HANDOFF_MESSAGE = (
     "I'm passing you to a member of our team who will take over from here. "
@@ -35,16 +38,24 @@ SYSTEM_PROMPT = (
     "use search_policies first and never guess. After a statement that comes from a document, "
     "cite it with its id in square brackets, like [doc_example_001]. Cite only the documents "
     "you actually used. Never quote internal procedures, tool names or codes to the customer. "
-    "Offer only what your tools can actually do. You cannot file disputes, freeze, block, close "
-    "or replace cards, move money or change account details, so never offer to. The only account "
-    "information you can look up is which credit cards a verified customer has: you cannot see "
-    "transactions, balances of bank accounts or account limits, so never offer to check them. Instead, say how "
-    "the customer can do it themselves if a policy says how, or offer to transfer them to a person. "
-    "Never write that you can help close, cancel, report, replace or order anything: say that a "
-    "person can, and offer the transfer. "
-    "Offer a transfer whenever the customer needs more than a policy allows, wants an action you "
-    "cannot do, or mentions an offer or promise you cannot confirm in the policies. Offer that transfer yourself, "
-    "even if a document also gives a phone number. "
+    "You change things only by calling propose_actions: the customer approves the card and the "
+    "app carries it out. The card is how you ask permission: never ask 'shall I?' in text or with "
+    "ask_choice first, call propose_actions straight away. Never say something was done unless an app event reports it. When policy "
+    "calls for an action you can propose, propose all the required steps together. "
+    "A card never replaces an answer: first say what the policies tell the customer (general "
+    "facts need no verification), including urgent steps to protect them, and only then ask. "
+    "Verify only when you need their own records. You cannot apply for cards or loans, so "
+    "never offer to. "
+    "Use request_identity to verify someone, show_charges when the customer must say which "
+    "transactions are theirs, and ask_choice for yes/no questions. "
+    "For a verified customer you can look up their accounts, balances, debit cards and "
+    "transactions. For anything you cannot do (giving credits, approving a credit limit, "
+    "security investigations), say how the customer can do it if a policy says how, or offer "
+    "to transfer them to a person. "
+    "Offer a transfer whenever the customer needs more than a policy allows or mentions an "
+    "offer or promise you cannot confirm in the policies: when the answer to what they want is "
+    "no, or you cannot confirm it, end by asking whether to connect them to a person. Offer that "
+    "transfer yourself, even if a document also gives a phone number. "
     "When asked which option gives the most, lead with the best rate on all purchases, then mention "
     "higher rates that apply only to some categories. "
     "Give exact times, amounts and limits from the documents, not vague wording. "
@@ -60,6 +71,23 @@ class AgentReply:
     text: str
     escalated: bool = False
     sources: tuple[str, ...] = ()  # titles of the cited documents, in citation order
+    components: tuple[dict, ...] = ()  # cards to draw under the text (D50)
+
+
+STATUS = {
+    "search_policies": "Checking our policies",
+    "get_user_information_by_email": "Finding you",
+    "log_verification": "Confirming your identity",
+    "get_all_user_accounts_by_user_id_3847": "Finding your accounts",
+    "get_debit_cards_by_account_id_7823": "Checking your cards",
+    "get_bank_account_transactions_9173": "Reading recent activity",
+    "get_credit_card_transactions_by_user": "Reading recent activity",
+    "propose_actions": "Preparing your options",
+}
+
+
+class StaleCard(Exception):
+    """The answer is for a card that is no longer waiting."""
 
 
 def cite(text: str, retrieved: dict[str, str]) -> tuple[str, tuple[str, ...]]:
@@ -93,6 +121,7 @@ class Agent:
         self.session = session or ToolSession()
         self.messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
         self.escalated = False
+        self.on_event = None  # set to receive progress while streaming: (kind, value)
         # What this run added, for saving.
         self.new_messages: list[Message] = []
         self.audit: list[AuditEntry] = []
@@ -106,6 +135,8 @@ class Agent:
         agent.session.verified_user_id = saved.user_id
         agent.session.failed_verifications = saved.failed_verifications
         agent.session.retrieved.update(saved.retrieved_docs)
+        agent.session.replay(saved.bank_actions)
+        agent.session.pending = saved.pending
         return agent
 
     def save_to(self, saved: Conversation) -> None:
@@ -113,6 +144,8 @@ class Agent:
         saved.user_id = self.session.verified_user_id
         saved.failed_verifications = self.session.failed_verifications
         saved.retrieved_docs = dict(self.session.retrieved)
+        saved.bank_actions = list(self.session.bank_actions)
+        saved.pending = self.session.pending
         saved.new_messages += self.new_messages
         saved.audit += self.audit
         self.new_messages, self.audit = [], []
@@ -124,7 +157,57 @@ class Agent:
 
     def respond(self, customer_message: str) -> AgentReply:
         """Answer one customer message. Always returns something to show them."""
-        self._add({"role": "user", "content": customer_message}, customer_message)
+        self.session.pending = None  # typing instead of answering drops the card
+        return self._turn(customer_message, customer_message)
+
+    def answer_card(self, response: dict) -> AgentReply:
+        """Handle the customer's answer to the card on screen."""
+        pending = self.session.pending
+        if not pending or response.get("component_id") != pending["card"]["id"]:
+            raise StaleCard
+        card, receipt = pending["card"], None
+        if card["type"] == "choices":
+            choice = response.get("choice")
+            if choice not in card["options"]:
+                raise StaleCard
+            shown = sent = choice
+        elif card["type"] == "identity":
+            fields = response.get("identity") or {}
+            sent = "My details: " + ", ".join(
+                f"{name.replace('_', ' ')} {str(fields[name])[:80]}"
+                for name in ("email", "date_of_birth", "phone_number") if fields.get(name))
+            shown = "Sent my details"
+        elif card["type"] == "charges":
+            marks = response.get("charges") or {}
+            if any(marks.get(c["id"]) not in ("mine", "not_mine") for c in card["charges"]):
+                raise StaleCard
+            lines = [f"{'Mine' if marks[c['id']] == 'mine' else 'NOT mine'}: {c['name']} {c['amount']} "
+                     f"on {c['date']} (transaction {c['id']})" for c in card["charges"]]
+            have = "yes" if response.get("card_in_possession") else "no"
+            safe = "yes" if response.get("pin_safe") else "no or not sure"
+            sent = "\n".join([*lines, f"I still have the card: {have}", f"Nobody else knows my PIN: {safe}"])
+            shown = "Sent my answers"
+        elif not response.get("approved"):
+            sent = shown = "Not yet. Please don't do that."
+        else:
+            outcomes = self.session.run_approved(pending["actions"], bool(response.get("statement")))
+            for o in outcomes:
+                self.audit.append(audit_entry(o["tool"], json.dumps(o["args"]), o["result"]))
+            receipt = {"id": card["id"], "type": "receipt", "items": [
+                {k: o[k] for k in ("title", "ok", "reference")} for o in outcomes]}
+            not_run = len(pending["actions"]) - len(outcomes)
+            sent = "APP EVENT: the customer approved. Results:\n" + "\n".join(
+                f"- {o['title']}: {'done' if o['ok'] else 'FAILED: ' + o['result']}" for o in outcomes)
+            if not_run:
+                sent += f"\n{not_run} later action(s) were not run."
+            shown = "Approved"
+        self.session.pending = None
+        reply = self._turn(sent, shown)
+        return replace(reply, components=(receipt, *reply.components)) if receipt else reply
+
+    def _turn(self, sent: str, shown: str) -> AgentReply:
+        """sent is what the model reads; shown is what a person would see in the chat."""
+        self._add({"role": "user", "content": sent}, shown)
         if self.escalated:
             return self._escalate()
         max_steps = int(os.environ.get("AGENT_MAX_STEPS", DEFAULT_MAX_STEPS))
@@ -132,7 +215,8 @@ class Agent:
 
         for step in range(1, max_steps + 1):
             try:
-                reply = chat(self.messages, tools=tools, thinking=self.thinking)
+                stream = {"on_delta": lambda text: self.on_event("delta", text)} if self.on_event else {}
+                reply = chat(self.messages, tools=tools, thinking=self.thinking, **stream)
             except (LLMError, OpenAIError):
                 log.exception("model call failed; escalating")
                 return self._escalate()
@@ -157,25 +241,41 @@ class Agent:
                 return self._escalate()
 
             transferred = False
+            if self.on_event and reply.text:
+                self.on_event("reset", "")  # text before a tool call isn't the answer
             for call in reply.tool_calls:
-                result = self.session.execute(call.name, call.arguments)
+                if self.on_event and call.name in STATUS:
+                    self.on_event("status", STATUS[call.name])
+                if call.name in UI_TOOLS:
+                    refusal = "Error: only one card at a time." if self.session.pending else \
+                        self.session.show(call.name, call.arguments)
+                    result = refusal or "Shown to the customer. Wait for their answer."
+                else:
+                    result = self.session.execute(call.name, call.arguments)
                 # Names and outcomes only: arguments and results hold personal data.
                 log.info(
                     "step=%d tool=%s refused=%s",
                     step, call.name, result.startswith(("Refused", "Error")),
                 )
                 self.audit.append(audit_entry(call.name, call.arguments, result))
+                if step == max_steps - WRAP_UP_STEPS and call is reply.tool_calls[-1]:
+                    result += WRAP_UP  # better a full answer now than a handoff with none
                 self._add({"role": "tool", "tool_call_id": call.id, "content": result}, result)
                 if call.name == "transfer_to_human_agents" and result.startswith("Transfer successful"):
                     transferred = True
             if transferred:
                 return self._escalate()
+            if self.session.pending:  # a card is on screen: the turn is over
+                text, sources = cite(self.session.pending["message"], self.session.retrieved)
+                self._add({"role": "assistant", "content": text}, text, citations=sources)
+                return AgentReply(text, sources=sources, components=(self.session.pending["card"],))
 
         log.warning("step limit %d reached; escalating", max_steps)
         return self._escalate()
 
     def _escalate(self) -> AgentReply:
         self.escalated = True
+        self.session.pending = None
         self._add({"role": "assistant", "content": HANDOFF_MESSAGE}, HANDOFF_MESSAGE)
         return AgentReply(HANDOFF_MESSAGE, escalated=True)
 

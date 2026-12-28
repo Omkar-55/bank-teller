@@ -1,11 +1,19 @@
 """The web API: how other programs talk to the agent."""
 
+import json
 import logging
 import os
+import queue
+import threading
 from functools import lru_cache
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from bank_teller.agent import StaleCard
 
 from bank_teller.limits import RateLimited, VisitorLimit, check_daily_limit
 from bank_teller.service import handle_message
@@ -18,12 +26,44 @@ app = FastAPI(title="Bank Teller")
 MAX_MESSAGE_CHARS = 2000  # every message is paid for again on later turns (D42)
 
 
+class Identity(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    email: str = Field(default="", max_length=80)
+    date_of_birth: str = Field(default="", max_length=20)
+    phone_number: str = Field(default="", max_length=30)
+
+
+class CardAnswer(BaseModel):
+    """What the customer picked on a card. Only the fields for that card type are set."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    component_id: str = Field(max_length=40)
+    choice: str | None = Field(default=None, max_length=80)
+    identity: Identity | None = None
+    charges: dict[str, str] | None = Field(default=None, max_length=50)
+    card_in_possession: bool = False
+    pin_safe: bool = False
+    approved: bool = False
+    statement: bool = False
+
+
 class ChatRequest(BaseModel):
     # A misspelled field is an error, not a silently new chat.
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    message: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
+    message: str | None = Field(default=None, min_length=1, max_length=MAX_MESSAGE_CHARS)
+    response: CardAnswer | None = None  # instead of message: the answer to a card
     conversation_id: str | None = None  # leave out to start a new chat
+
+    @model_validator(mode="after")
+    def one_of_message_or_response(self):
+        if (self.message is None) == (self.response is None):
+            raise ValueError("send either message or response")
+        if self.response and not self.conversation_id:
+            raise ValueError("a response needs its conversation_id")
+        return self
 
 
 class ChatResponse(BaseModel):
@@ -31,6 +71,7 @@ class ChatResponse(BaseModel):
     reply: str
     sources: list[str]
     escalated: bool
+    components: list[dict] = []
 
 
 @lru_cache  # build it once, then every request shares it
@@ -70,16 +111,62 @@ def ready(store=Depends(get_store)) -> dict[str, str]:
     return {"status": "ready", "store": type(store).__name__}
 
 
-# Plain "def", not "async def": the model call blocks, so FastAPI runs it on a worker thread.
-@app.post("/chat", dependencies=[Depends(limit_chat)])
-def chat(request: ChatRequest, store=Depends(get_store)) -> ChatResponse:
-    try:
-        conversation_id, answer = handle_message(store, request.conversation_id, request.message)
-    except UnknownConversation:
-        raise HTTPException(status_code=404, detail="unknown conversation") from None
+def run_turn(store, request: ChatRequest, on_event=None) -> ChatResponse:
+    conversation_id, answer = handle_message(
+        store, request.conversation_id, request.message,
+        response=request.response.model_dump() if request.response else None, on_event=on_event,
+    )
     return ChatResponse(
         conversation_id=conversation_id,
         reply=answer.text,
         sources=list(answer.sources),
         escalated=answer.escalated,
+        components=list(answer.components),
     )
+
+
+ERRORS = {UnknownConversation: (404, "unknown conversation"), StaleCard: (409, "that card has expired")}
+
+
+# Plain "def", not "async def": the model call blocks, so FastAPI runs it on a worker thread.
+@app.post("/chat", dependencies=[Depends(limit_chat)])
+def chat(request: ChatRequest, store=Depends(get_store)) -> ChatResponse:
+    try:
+        return run_turn(store, request)
+    except tuple(ERRORS) as err:
+        status, detail = ERRORS[type(err)]
+        raise HTTPException(status, detail=detail) from None
+
+
+@app.post("/chat/stream", dependencies=[Depends(limit_chat)])
+def chat_stream(request: ChatRequest, store=Depends(get_store)) -> StreamingResponse:
+    """The same turn as /chat, sent as it happens (server-sent events).
+
+    Events: status, delta, reset, then done (the /chat response) or error.
+    """
+    events: queue.Queue = queue.Queue()
+
+    def work() -> None:  # keeps going, and saves, even if the browser leaves
+        try:
+            done = run_turn(store, request, on_event=lambda kind, value: events.put((kind, value)))
+            events.put(("done", done.model_dump()))
+        except tuple(ERRORS) as err:
+            events.put(("error", ERRORS[type(err)][1]))
+        except Exception:
+            log.exception("streamed turn failed")
+            events.put(("error", "something went wrong"))
+
+    def send():
+        threading.Thread(target=work, daemon=True).start()
+        while True:
+            kind, value = events.get()
+            yield f"event: {kind}\ndata: {json.dumps(value)}\n\n"
+            if kind in ("done", "error"):
+                return
+
+    return StreamingResponse(send(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# The web page. Mounted last, so the routes above are matched first.
+app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="web")

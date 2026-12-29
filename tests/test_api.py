@@ -86,6 +86,20 @@ def test_visitors_behind_a_proxy(monkeypatch, trusted, codes):
     assert got == codes
 
 
+def test_one_visitor_is_limited_per_day(monkeypatch):
+    monkeypatch.setenv("CHAT_PER_VISITOR_PER_DAY", "2")
+    now = [0.0]
+    limit = VisitorLimit(clock=lambda: now[0])
+    for _ in range(2):
+        limit.check("a")
+        now[0] += 3600
+    with pytest.raises(RateLimited):
+        limit.check("a")
+    limit.check("b")
+    now[0] = 24 * 3600
+    limit.check("a")
+
+
 def test_daily_limit_covers_everyone(monkeypatch):
     fake_model(monkeypatch, "Hello")
     monkeypatch.setenv("CHAT_PER_DAY", "1")

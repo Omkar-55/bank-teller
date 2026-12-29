@@ -69,7 +69,7 @@ Needs a Google Cloud project with billing, `gcloud` signed in to it, and Docker 
 
 Logs: `uv run python scripts/usage_report.py` summarises the last 7 days (chats, outcomes, speed, estimated cost, errors). Message text is never logged.
 
-The service runs at most one instance, none when idle, and answers at most 50 messages a day.
+The service runs at most one instance, none when idle, and answers at most 20 messages a day per visitor and 50 in total.
 
 ## Limits and non-goals
 

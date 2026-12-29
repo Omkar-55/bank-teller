@@ -206,3 +206,10 @@ def test_a_cut_off_reply_is_retried_once_without_thinking(monkeypatch):
     reply = Agent(thinking=True).respond("hi")
     assert reply.text == "Here is your answer." and not reply.escalated
     assert asked == [True, False]
+
+
+def test_no_new_card_after_a_stolen_report_by_an_unknown_caller():
+    session = verified()
+    reply = propose(session, [{"tool": actions.ORDER_DEBIT, "arguments": {"account_id": "chk_cec8333d41_blue"}}])
+    assert reply.startswith("Refused:") and "unknown caller" in reply
+    assert session.pending is None

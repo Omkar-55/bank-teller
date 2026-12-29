@@ -132,6 +132,18 @@ def check_debit_dispute(db, txn: dict) -> None:
                        "the other actions without it")
 
 
+def check_debit_order(db, account_id: str) -> None:
+    """No new card after a stolen report that someone else made (decline code 43).
+
+    Policy wants checks we can't do here (last 4 of SSN), so a person takes over.
+    """
+    if any(c.get("account_id") == account_id and c.get("stolen_reported_by") == "unknown_caller"
+           for c in db.debit_cards.data.values()):
+        raise Rejected("this account's card was reported stolen by an unknown caller, so no new card "
+                       "can be ordered here, whatever the customer says about the report. Finish their "
+                       "other requests, then transfer to a person for the security team")
+
+
 def credit_card_last_4(db, user_id: str, transaction_id: str) -> str:
     """The card a credit charge was made on. The customer needn't find it: the bank knows.
 
@@ -190,6 +202,9 @@ def prepare(db, user_id: str, tool: str, args: dict) -> dict:
         "waive_early_closure_fee": False,
     }
     args.update({k: v for k, v in fixed.items() if k in parameters})
+
+    if tool == ORDER_DEBIT:
+        check_debit_order(db, args.get("account_id"))
 
     if tool in (DISPUTE_DEBIT, DISPUTE_CREDIT):
         txn = transaction(db, str(args.get("transaction_id")), user_id)

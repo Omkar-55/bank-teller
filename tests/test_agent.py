@@ -1,9 +1,10 @@
 """The loop, with a fake model: no network and no cost."""
 
 import pytest
+from openai import OpenAIError
 
 from bank_teller import agent as agent_module
-from bank_teller.agent import Agent, cite
+from bank_teller.agent import UNAVAILABLE_MESSAGE, Agent, cite
 from bank_teller.llm import LLMTruncatedError, Reply, ToolCall
 
 
@@ -52,6 +53,15 @@ def test_transfer_tool_escalates(monkeypatch):
 def test_failure_or_empty_answer_escalates(monkeypatch, bad):
     fake_model(monkeypatch, bad)
     assert Agent().respond("hi").escalated
+
+
+def test_outage_is_not_a_handoff_and_the_chat_can_continue(monkeypatch):
+    fake_model(monkeypatch, OpenAIError("402 insufficient balance"), reply("Deposits post 6-9 AM."))
+    bot = Agent()
+    first = bot.respond("Where is my pay?")
+    assert first.text == UNAVAILABLE_MESSAGE and not first.escalated
+    assert bot.failure.startswith("model_error")
+    assert bot.respond("Where is my pay?").text == "Deposits post 6-9 AM."
 
 
 def test_citations_keep_only_real_customer_facing_documents():

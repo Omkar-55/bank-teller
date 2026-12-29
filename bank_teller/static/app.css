@@ -3,11 +3,12 @@
   --accent: #4A2340; --panel: #F6F6F8; --bad: #9E2B2B; --good: #1F5546;
 }
 * { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; }
 body {
-  display: grid; grid-template-columns: 248px minmax(0, 1fr) 288px;
+  margin: 0;
   font: 15px/1.5 "Instrument Sans", "Helvetica Neue", Arial, sans-serif; color: var(--ink); background: #fff;
 }
+/* The layout is not on body: browser extensions add elements there, which became an extra grid row. */
+#app { position: fixed; inset: 0; display: grid; grid-template: minmax(0, 1fr) / 248px minmax(0, 1fr) 288px; }
 button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .5; }
@@ -66,6 +67,6 @@ h1 { margin: 0 0 8px; font-size: 32px; line-height: 1.15; letter-spacing: -.025e
 #composer textarea { flex: 1; min-height: 44px; max-height: 140px; padding: 10px 12px; border: 1px solid var(--strong-line); border-radius: 8px; resize: none; }
 
 @media (max-width: 1000px) {
-  body { grid-template-columns: minmax(0, 1fr); }
+  #app { grid-template-columns: minmax(0, 1fr); }
   .side { display: none; }
 }

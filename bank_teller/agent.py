@@ -27,6 +27,11 @@ HANDOFF_MESSAGE = (
     "I'm passing you to a member of our team who will take over from here. "
     "Please stay in the chat."
 )
+# The model can't be reached. Nobody is taking over, so don't say so.
+UNAVAILABLE_MESSAGE = (
+    "Sorry, I can't answer right now because of a technical problem on our side. "
+    "Please try again in a few minutes."
+)
 
 SYSTEM_PROMPT = (
     "You are a bank's customer support agent. "
@@ -133,6 +138,7 @@ class Agent:
         self.session = session or ToolSession()
         self.messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
         self.escalated = False
+        self.failure = ""  # why the model could not answer, for logs and evals
         self.handoff_reason = ""  # why this run handed over, for logs and evals
         self.on_event = None  # set to receive progress while streaming: (kind, value)
         # What this run added, for saving.
@@ -237,7 +243,10 @@ class Agent:
                     if self.on_event:
                         self.on_event("reset", "")
                     reply = chat(self.messages, tools=tools, thinking=False, **stream)
-            except (LLMError, OpenAIError) as err:
+            except OpenAIError as err:  # provider down, no balance, bad key
+                log.exception("model unavailable")
+                return self._unavailable(f"model_error: {type(err).__name__}")
+            except LLMError as err:
                 log.exception("model call failed; escalating")
                 return self._escalate(f"model_error: {type(err).__name__}")
             answer = None
@@ -293,6 +302,14 @@ class Agent:
 
         log.warning("step limit %d reached; escalating", max_steps)
         return self._escalate("step_limit")
+
+    def _unavailable(self, reason: str) -> AgentReply:
+        """Say so, and keep the chat open so the customer can try again."""
+        self.failure = reason
+        if self.on_event:
+            self.on_event("reset", "")  # drop any half-streamed text
+        self._add({"role": "assistant", "content": UNAVAILABLE_MESSAGE}, UNAVAILABLE_MESSAGE)
+        return AgentReply(UNAVAILABLE_MESSAGE)
 
     def _escalate(self, reason: str = "", detail: str = "") -> AgentReply:
         if reason:

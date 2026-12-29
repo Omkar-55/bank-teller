@@ -67,6 +67,8 @@ Needs a Google Cloud project with billing, `gcloud` signed in to it, and Docker 
 1. Once: `scripts/setup_gcp.sh` creates the database tables and saves the keys in Secret Manager.
 2. Each release: `scripts/deploy.sh` builds the image for the current commit and publishes it.
 
+Logs: `uv run python scripts/usage_report.py` summarises the last 7 days (chats, outcomes, speed, estimated cost, errors). Message text is never logged.
+
 The service runs at most one instance, none when idle, and answers at most 50 messages a day.
 
 ## Limits and non-goals

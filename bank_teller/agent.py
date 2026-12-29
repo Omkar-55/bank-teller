@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from openai import OpenAIError
 
 from bank_teller.audit import AuditEntry, audit_entry
+from bank_teller.logs import cost_usd
 from bank_teller.llm import LLMError, LLMTruncatedError, chat, default_thinking
 from bank_teller.search import is_internal
 from bank_teller.store import Conversation, Message
@@ -141,6 +142,9 @@ class Agent:
         self.failure = ""  # why the model could not answer, for logs and evals
         self.handoff_reason = ""  # why this run handed over, for logs and evals
         self.on_event = None  # set to receive progress while streaming: (kind, value)
+        # Counts for the log line about this turn.
+        self.stats = {"model_calls": 0, "prompt_tokens": 0, "cached_tokens": 0, "completion_tokens": 0,
+                      "model_seconds": 0.0, "cost_usd": 0.0, "tools": [], "refused": 0}
         # What this run added, for saving.
         self.new_messages: list[Message] = []
         self.audit: list[AuditEntry] = []
@@ -249,6 +253,7 @@ class Agent:
             except LLMError as err:
                 log.exception("model call failed; escalating")
                 return self._escalate(f"model_error: {type(err).__name__}")
+            self._count(reply)
             answer = None
             if not reply.tool_calls and reply.text.strip():
                 text, sources = cite(reply.text, self.session.retrieved)
@@ -282,10 +287,10 @@ class Agent:
                 else:
                     result = self.session.execute(call.name, call.arguments)
                 # Names and outcomes only: arguments and results hold personal data.
-                log.info(
-                    "step=%d tool=%s refused=%s",
-                    step, call.name, result.startswith(("Refused", "Error")),
-                )
+                refused = result.startswith(("Refused", "Error"))
+                self.stats["tools"].append(call.name)
+                self.stats["refused"] += refused
+                log.info("step=%d tool=%s refused=%s", step, call.name, refused)
                 self.audit.append(audit_entry(call.name, call.arguments, result))
                 if step == max_steps - WRAP_UP_STEPS and call is reply.tool_calls[-1]:
                     result += WRAP_UP  # better a full answer now than a handoff with none
@@ -302,6 +307,16 @@ class Agent:
 
         log.warning("step limit %d reached; escalating", max_steps)
         return self._escalate("step_limit")
+
+    def _count(self, reply) -> None:
+        stats = self.stats
+        stats["model_calls"] += 1
+        stats["prompt_tokens"] += reply.prompt_tokens
+        stats["cached_tokens"] += reply.cached_tokens
+        stats["completion_tokens"] += reply.completion_tokens
+        stats["model_seconds"] += reply.latency_s
+        stats["cost_usd"] += cost_usd(reply.model, reply.prompt_tokens, reply.cached_tokens,
+                                      reply.completion_tokens)
 
     def _unavailable(self, reason: str) -> AgentReply:
         """Say so, and keep the chat open so the customer can try again."""

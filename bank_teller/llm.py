@@ -50,6 +50,7 @@ class Reply:
     # What produced this reply, so it can be saved with the message (D36).
     model: str = ""
     thinking: bool = True
+    cached_tokens: int = 0  # part of prompt_tokens the provider had cached (cheaper)
 
 
 def default_thinking() -> bool:
@@ -137,6 +138,7 @@ def chat(
         message=choice.message.model_dump(exclude_none=True),
         model=model,
         thinking=thinking,
+        cached_tokens=getattr(resp.usage, "prompt_cache_hit_tokens", 0) or 0,
     )
     return _checked(reply, max_tokens)
 
@@ -192,4 +194,5 @@ def _stream(model, messages, max_tokens, extra, thinking, on_delta, start) -> Re
         message=message,
         model=model,
         thinking=thinking,
+        cached_tokens=getattr(usage, "prompt_cache_hit_tokens", 0) or 0,
     ), max_tokens)

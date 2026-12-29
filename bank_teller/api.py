@@ -13,12 +13,14 @@ from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from bank_teller import logs
 from bank_teller.agent import StaleCard
 
 from bank_teller.limits import RateLimited, VisitorLimit, check_daily_limit
 from bank_teller.service import handle_message
 from bank_teller.store import MemoryStore, PostgresStore, UnknownConversation
 
+logs.setup()
 log = logging.getLogger(__name__)
 
 app = FastAPI(title="Bank Teller")
@@ -148,6 +150,9 @@ def chat(request: ChatRequest, store=Depends(get_store)) -> ChatResponse:
     except tuple(ERRORS) as err:
         status, detail = ERRORS[type(err)]
         raise HTTPException(status, detail=detail) from None
+    except Exception:
+        log.exception("chat turn failed")
+        raise
 
 
 @app.post("/chat/stream", dependencies=[Depends(limit_chat)])

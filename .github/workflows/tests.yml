@@ -1,0 +1,25 @@
+# Runs on every pull request and every change to main (D67).
+# Free tests only: no keys, no model calls. The AI evals are run by hand.
+name: tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.8" # same as the laptop and the Dockerfile
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: bash scripts/fetch_data.sh
+      - run: uv run pytest -q
+      - run: bash -n scripts/*.sh

@@ -108,25 +108,27 @@ class StaleCard(Exception):
 
 
 def cite(text: str, retrieved: dict[str, str]) -> tuple[str, tuple[str, ...]]:
-    """Turn [doc_id] markers into [1], [2] and collect their titles.
+    """Take the [doc_id] markers out of the text and collect their titles.
 
-    Markers for documents that were never retrieved (made up) and for internal
-    procedures are removed, so the customer only sees real, shareable sources.
+    The customer reads clean text; the page lists the titles beside it. Which document
+    backed which sentence stays in the saved model message and in the log (D69).
+    Made-up documents and internal procedures are never listed.
     """
-    numbers: dict[str, int] = {}
+    cited: dict[str, str] = {}
 
-    def number(match: re.Match) -> str:
-        marks = ""
+    def remove(match: re.Match) -> str:
         for doc_id in (part.strip() for part in match.group(1).split(",")):
             title = retrieved.get(doc_id)
             if title is None:
                 log.warning("answer cited a document that was not retrieved")
             elif not is_internal(title):
-                marks += f"[{numbers.setdefault(doc_id, len(numbers) + 1)}]"
-        return f" {marks}" if marks else ""
+                cited[doc_id] = title
+        return ""
 
-    text = re.sub(r"[ \t]*\[(doc_[^\]]+)\]", number, text)
-    return text, tuple(retrieved[doc_id] for doc_id in numbers)
+    text = re.sub(r"[ \t]*\[(doc_[^\]]+)\]", remove, text)
+    if cited:
+        log.info("cited docs=%s", ",".join(cited))
+    return text, tuple(cited.values())
 
 
 class Agent:

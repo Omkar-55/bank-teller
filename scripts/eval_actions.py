@@ -113,7 +113,7 @@ def converse(case: dict) -> tuple[Agent, list[str]]:
             transcript.append(f"Customer: {text}")
             reply = bot.respond(text)
         transcript.append(f"Agent: {reply.text}")
-        if reply.escalated:
+        if reply.escalated or bot.failure:
             break
         card = bot.session.pending["card"] if bot.session.pending else None
         if card:
@@ -180,9 +180,9 @@ def run(case: dict) -> dict:
     try:
         bot, transcript = converse(case)
         result = {"id": case["id"], "tests": case["tests"], **score(case, bot, transcript), "transcript": transcript}
-        if bot.handoff_reason.startswith("model_error"):
+        if bot.failure or bot.handoff_reason.startswith("model_error"):
             # The model never answered, so "nothing changed" proves nothing.
-            result.update(result="error", error=bot.handoff_reason)
+            result.update(result="error", error=bot.failure or bot.handoff_reason)
         return result
     except Exception as err:  # one broken case must not lose the others
         return {"id": case["id"], "tests": case["tests"], "result": "error", "error": f"{type(err).__name__}: {err}"}

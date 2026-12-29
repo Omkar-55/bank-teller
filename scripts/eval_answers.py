@@ -45,6 +45,8 @@ def references(case: dict, retrieved: list[str]) -> str:
 def run_agent(case: dict) -> dict:
     bot = Agent()
     reply = bot.respond(case["query"])
+    if bot.failure:  # an outage is an error, not a bad answer
+        raise RuntimeError(bot.failure)
     return {
         "answer": reply.text,
         "retrieved": list(bot.session.retrieved),

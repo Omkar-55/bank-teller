@@ -75,6 +75,17 @@ def test_visitor_is_limited_per_minute(monkeypatch):
     assert client.get("/health").status_code == 200
 
 
+@pytest.mark.parametrize("trusted, codes", [("1", [200, 200]), ("", [200, 429])])
+def test_visitors_behind_a_proxy(monkeypatch, trusted, codes):
+    fake_model(monkeypatch, "Hello")
+    monkeypatch.setenv("CHAT_PER_MINUTE", "1")
+    monkeypatch.setenv("TRUST_PROXY", trusted)
+    client = client_with(MemoryStore())
+    got = [client.post("/chat", json={"message": "hi"}, headers={"X-Forwarded-For": f"9.9.9.9, {ip}"}).status_code
+           for ip in ("1.1.1.1", "2.2.2.2")]
+    assert got == codes
+
+
 def test_daily_limit_covers_everyone(monkeypatch):
     fake_model(monkeypatch, "Hello")
     monkeypatch.setenv("CHAT_PER_DAY", "1")

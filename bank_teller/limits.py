@@ -7,6 +7,7 @@ from collections import deque
 from datetime import UTC, datetime, timedelta
 
 DEFAULT_PER_MINUTE = 10  # per visitor
+DEFAULT_PER_VISITOR_PER_DAY = 20
 DEFAULT_PER_DAY = 50  # all visitors together; this is the spending cap (D60)
 
 
@@ -17,7 +18,7 @@ class RateLimited(Exception):
 
 
 class VisitorLimit:
-    """Requests per address in the last 60 seconds. In memory: resets on restart."""
+    """Requests per address, per minute and per 24 hours. In memory: resets on restart."""
 
     def __init__(self, clock=time.monotonic) -> None:
         self._clock = clock
@@ -25,17 +26,23 @@ class VisitorLimit:
         self._lock = threading.Lock()  # requests run on several threads
 
     def check(self, visitor: str) -> None:
-        limit = int(os.environ.get("CHAT_PER_MINUTE", DEFAULT_PER_MINUTE))
+        per_minute = int(os.environ.get("CHAT_PER_MINUTE", DEFAULT_PER_MINUTE))
+        per_day = int(os.environ.get("CHAT_PER_VISITOR_PER_DAY", DEFAULT_PER_VISITOR_PER_DAY))
+        day = 24 * 60 * 60
         with self._lock:
             now = self._clock()
-            # Forget visitors who have gone quiet, so memory doesn't keep growing.
-            for key in [k for k, hits in self._hits.items() if now - hits[-1] >= 60]:
+            # Forget visitors with nothing in the last day, so memory doesn't keep growing.
+            for key in [k for k, hits in self._hits.items() if now - hits[-1] >= day]:
                 del self._hits[key]
             hits = self._hits.setdefault(visitor, deque())
-            while hits and now - hits[0] >= 60:
+            while hits and now - hits[0] >= day:
                 hits.popleft()
-            if len(hits) >= limit:
-                raise RateLimited("too many requests, slow down", int(60 - (now - hits[0])) + 1)
+            if len(hits) >= per_day:
+                raise RateLimited("you've reached today's message limit, try again tomorrow",
+                                  int(day - (now - hits[0])) + 1)
+            recent = [at for at in hits if now - at < 60]
+            if len(recent) >= per_minute:
+                raise RateLimited("too many requests, slow down", int(60 - (now - recent[0])) + 1)
             hits.append(now)
 
     def reset(self) -> None:

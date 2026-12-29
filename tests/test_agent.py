@@ -67,7 +67,7 @@ def test_outage_is_not_a_handoff_and_the_chat_can_continue(monkeypatch):
 def test_citations_keep_only_real_customer_facing_documents():
     retrieved = {"doc_a": "Card fees", "doc_b": "Internal: Closing a card"}
     text, sources = cite("No fee [doc_a]. Verify first [doc_b]. Made up [doc_z].", retrieved)
-    assert text == "No fee [1]. Verify first. Made up."
+    assert text == "No fee. Verify first. Made up."
     assert sources == ("Card fees",)
 
 

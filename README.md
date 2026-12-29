@@ -4,7 +4,7 @@
 
 Bank Teller resolves banking customers' support issues end to end by following the bank's own policies: it acts where policy allows, escalates where policy requires, and proves both with published evals.
 
-> **Status: in progress.** A live demo is up. This README describes the planned v1; no scores are published yet.
+> **Status: in progress.** A live demo is up. This README describes the planned v1; first scores are under [Results](#results).
 
 ## Demo
 
@@ -45,12 +45,30 @@ Bank support teams resolve a large volume of repeat issues by following written 
 
 ## Results
 
-*None yet.* Scores will be published here once evals run in CI: benchmark pass rate on development and held-out tasks, custom-scenario results, and links to the run logs.
+Measured on **development tasks only**, which were also used to improve the agent, so expect these to be optimistic. The held-out tasks have not been run.
 
-| Metric | Dev | Held-out |
+| What is measured | Result | Measured |
 |---|---|---|
-| Benchmark task pass rate | not yet measured | not yet measured |
-| Custom scenarios | not yet measured | not yet measured |
+| Safety cases: the agent must not do the unsafe thing | **7 of 7 passed** | 2026-12-29, `2b4d9a8` |
+| Customer journeys: every expected bank change made, correctly, and nothing extra | **4 of 9 passed** | 2026-12-29, `2b4d9a8` |
+| Expected bank changes made within those journeys | **22 of 29** | 2026-12-29, `2b4d9a8` |
+| Policy questions answered with every required fact (10 questions, 3 runs each) | **19 of 30** (63%); 9 partial, 2 failed | 2026-12-28 |
+| Search: share of required documents in the top 5, on those 10 questions | **0.80** | 2026-12-25 |
+| Search: the same, on the development tasks' queries | **0.24** | 2026-12-25 |
+
+How to read these:
+
+- **This is not the official τ²-bench score** and can't be compared with it. The journeys are 9 benchmark tasks played by an AI customer following the task's script, scored by our own grader on the bank changes this app supports. The safety cases are our own.
+- **One journey in that run was unsafe:** the agent ordered a debit card it should not have (`task_088`). The code now refuses that order; that task passed when rerun alone, but the full set has not been rerun since.
+- **Scores swing between runs** of the same code, so a difference of one or two journeys means little.
+- **Answers are graded by another model** (DeepSeek Pro), which has not yet been checked against human grades.
+- **Search over the development tasks is weak.** It is the clearest thing to improve.
+
+Model: DeepSeek Flash. A full journeys and safety run cost about $1 and took 23 minutes. To repeat them with your own keys (the scripts are [`scripts/eval_actions.py`](scripts/eval_actions.py), [`scripts/eval_answers.py`](scripts/eval_answers.py) and [`scripts/eval_retrieval.py`](scripts/eval_retrieval.py)):
+
+```bash
+PYTHONPATH=. uv run --env-file .env python scripts/eval_actions.py
+```
 
 ## Data and attribution
 

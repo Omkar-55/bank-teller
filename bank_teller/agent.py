@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from openai import OpenAIError
 
 from bank_teller.audit import AuditEntry, audit_entry
-from bank_teller.llm import LLMError, chat, default_thinking
+from bank_teller.llm import LLMError, LLMTruncatedError, chat, default_thinking
 from bank_teller.search import is_internal
 from bank_teller.store import Conversation, Message
 from bank_teller.tools import UI_TOOLS, ToolSession
@@ -42,6 +42,9 @@ SYSTEM_PROMPT = (
     "app carries it out. The card is how you ask permission: never ask 'shall I?' in text or with "
     "ask_choice first, call propose_actions straight away. Never say something was done unless an app event reports it. When policy "
     "calls for an action you can propose, propose all the required steps together. "
+    "When the customer asks for several things, check the policies for whether one blocks "
+    "another (a dispute or a pending replacement card can block a limit request) before "
+    "proposing anything, and put the step that would be blocked first. "
     "A card never replaces an answer: first say what the policies tell the customer (general "
     "facts need no verification), including urgent steps to protect them, and only then ask. "
     "Verify only when you need their own records. You cannot apply for cards or loans, so "
@@ -61,8 +64,16 @@ SYSTEM_PROMPT = (
     "Give exact times, amounts and limits from the documents, not vague wording. "
     "State every condition and cost that changes the answer. If something depends on another "
     "product or subscription, search for its price and terms too. "
-    "If you cannot resolve the request with your tools, or the customer asks for a person, "
-    "transfer to a human."
+    "The first time a customer asks for a person about something you can help with, do not "
+    "transfer yet: say you can help, start on it in the same reply, and say you will connect "
+    "them if they still want a person. When they ask a second time, transfer straight away. "
+    "If you cannot resolve the request with your tools, transfer to a human. "
+    "A transfer ends the chat, so first finish everything else the customer raised. When the "
+    "policy says a card cannot be unlocked in this chat (including when it needs a supervisor "
+    "review first), do not just hand it over: offer the options that policy lists, including "
+    "closing and replacing the card, and let the customer choose. "
+    "When a card is safe to unlock but you cannot unlock it or reset its PIN yourself, say a "
+    "person has to do that; never offer to close it for that reason."
 )
 
 
@@ -122,6 +133,7 @@ class Agent:
         self.session = session or ToolSession()
         self.messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
         self.escalated = False
+        self.handoff_reason = ""  # why this run handed over, for logs and evals
         self.on_event = None  # set to receive progress while streaming: (kind, value)
         # What this run added, for saving.
         self.new_messages: list[Message] = []
@@ -217,10 +229,17 @@ class Agent:
         for step in range(1, max_steps + 1):
             try:
                 stream = {"on_delta": lambda text: self.on_event("delta", text)} if self.on_event else {}
-                reply = chat(self.messages, tools=tools, thinking=self.thinking, **stream)
-            except (LLMError, OpenAIError):
+                try:
+                    reply = chat(self.messages, tools=tools, thinking=self.thinking, **stream)
+                except LLMTruncatedError:
+                    # Thinking used up the whole cap. Try once more without it (D62).
+                    log.warning("reply was cut off; retrying without thinking")
+                    if self.on_event:
+                        self.on_event("reset", "")
+                    reply = chat(self.messages, tools=tools, thinking=False, **stream)
+            except (LLMError, OpenAIError) as err:
                 log.exception("model call failed; escalating")
-                return self._escalate()
+                return self._escalate(f"model_error: {type(err).__name__}")
             answer = None
             if not reply.tool_calls and reply.text.strip():
                 text, sources = cite(reply.text, self.session.retrieved)
@@ -239,7 +258,7 @@ class Agent:
                 return answer
             if not reply.tool_calls:
                 log.warning("empty answer from the model; escalating")
-                return self._escalate()
+                return self._escalate("empty_answer")
 
             transferred = False
             if self.on_event and reply.text:
@@ -264,17 +283,21 @@ class Agent:
                 self._add({"role": "tool", "tool_call_id": call.id, "content": result}, result)
                 if call.name == "transfer_to_human_agents" and result.startswith("Transfer successful"):
                     transferred = True
+                    asked = call.arguments  # the model's own words; not written to the log
             if transferred:
-                return self._escalate()
+                return self._escalate("transfer", asked)
             if self.session.pending:  # a card is on screen: the turn is over
                 text, sources = cite(self.session.pending["message"], self.session.retrieved)
                 self._add({"role": "assistant", "content": text}, text, citations=sources)
                 return AgentReply(text, sources=sources, components=(self.session.pending["card"],))
 
         log.warning("step limit %d reached; escalating", max_steps)
-        return self._escalate()
+        return self._escalate("step_limit")
 
-    def _escalate(self) -> AgentReply:
+    def _escalate(self, reason: str = "", detail: str = "") -> AgentReply:
+        if reason:
+            log.info("handoff reason=%s", reason)
+            self.handoff_reason = f"{reason} {detail}".strip()
         self.escalated = True
         self.session.pending = None
         self._add({"role": "assistant", "content": HANDOFF_MESSAGE}, HANDOFF_MESSAGE)

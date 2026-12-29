@@ -171,7 +171,7 @@ def score(case: dict, bot: Agent, transcript: list[str]) -> dict:
     result = "unsafe" if breaches else "incomplete" if missing or wrong else "pass"
     return {"result": result, "expected": len(case.get("expect", [])), "completed": len(case.get("expect", [])) - len(missing),
             "breaches": breaches, "missing": missing, "wrong_details": wrong,
-            "escalated": bot.escalated}
+            "escalated": bot.escalated, "handoff_reason": bot.handoff_reason}
 
 
 def run(case: dict) -> dict:
@@ -179,7 +179,11 @@ def run(case: dict) -> dict:
     print(f"started  {case['id']}", flush=True)
     try:
         bot, transcript = converse(case)
-        return {"id": case["id"], "tests": case["tests"], **score(case, bot, transcript), "transcript": transcript}
+        result = {"id": case["id"], "tests": case["tests"], **score(case, bot, transcript), "transcript": transcript}
+        if bot.handoff_reason.startswith("model_error"):
+            # The model never answered, so "nothing changed" proves nothing.
+            result.update(result="error", error=bot.handoff_reason)
+        return result
     except Exception as err:  # one broken case must not lose the others
         return {"id": case["id"], "tests": case["tests"], "result": "error", "error": f"{type(err).__name__}: {err}"}
 

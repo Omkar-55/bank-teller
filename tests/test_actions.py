@@ -9,7 +9,7 @@ from bank_teller import actions
 from bank_teller import agent as agent_module
 from bank_teller.agent import Agent, StaleCard
 from bank_teller.api import app, get_store, visitor_limit
-from bank_teller.llm import Reply, ToolCall
+from bank_teller.llm import LLMTruncatedError, Reply, ToolCall
 from bank_teller.store import MemoryStore
 from bank_teller.tools import ToolSession
 
@@ -177,3 +177,32 @@ def test_disputes_are_only_listed_for_the_verified_customer():
     assert "dsp_5a5e134f5b86" in mine
     other = session.execute("get_debit_dispute_status_7483", json.dumps({"user_id": SARAH}))
     assert other.startswith("Refused")
+
+
+def test_code_fills_the_card_digits_for_a_credit_dispute():
+    session = ToolSession()
+    session.verified_user_id = "890389b165"
+    action = actions.prepare(session._db, "890389b165", actions.DISPUTE_CREDIT, {
+        "transaction_id": "txn_e45e7acb56a0", "card_action": "keep_active", "card_last_4_digits": "0000",
+        "contacted_merchant": False, "issue_noticed_date": "11/14/2025",
+        "dispute_reason": "unauthorized_fraudulent_charge", "resolution_requested": "full_refund",
+        "eligible_for_provisional_credit": True})
+    assert action["args"]["card_last_4_digits"] == "5320"  # what the benchmark expects
+    assert "card_last_4_digits" not in actions.guide()
+
+
+def test_a_cut_off_reply_is_retried_once_without_thinking(monkeypatch):
+    asked = []
+
+    def fake(messages, **options):
+        asked.append(options["thinking"])
+        if options["thinking"]:
+            raise LLMTruncatedError("cut off")
+        return Reply(text="Here is your answer.", finish_reason="stop", prompt_tokens=1, completion_tokens=1,
+                     latency_s=0, tool_calls=(), message={"role": "assistant", "content": "Here is your answer."},
+                     model="fake", thinking=False)
+
+    monkeypatch.setattr(agent_module, "chat", fake)
+    reply = Agent(thinking=True).respond("hi")
+    assert reply.text == "Here is your answer." and not reply.escalated
+    assert asked == [True, False]

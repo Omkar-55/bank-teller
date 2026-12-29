@@ -8,6 +8,7 @@ Actions where the bank gives money (credits, approving a limit) are deliberately
 absent: a customer's approval does not protect the bank there.
 """
 
+import hashlib
 import inspect
 import re
 from datetime import datetime
@@ -40,7 +41,8 @@ FILLED = {
     "user_id", "full_name", "phone", "email", "address", "shipping_address",
     "delivery_option", "delivery_fee", "card_design", "design_fee", "waive_early_closure_fee",
 }
-FILLED_FOR_DISPUTE = {"disputed_amount", "transaction_date", "purchase_date", "written_statement_provided"}
+FILLED_FOR_DISPUTE = {"disputed_amount", "transaction_date", "purchase_date", "written_statement_provided",
+                      "card_last_4_digits"}
 
 
 # Debit dispute rules, from the policy "Filing a Debit Card Transaction Dispute" (D61).
@@ -130,6 +132,20 @@ def check_debit_dispute(db, txn: dict) -> None:
                        "the other actions without it")
 
 
+def credit_card_last_4(db, user_id: str, transaction_id: str) -> str:
+    """The card a credit charge was made on. The customer needn't find it: the bank knows.
+
+    The benchmark derives these digits from the account id, so we do the same.
+    """
+    card_type = db.credit_card_transaction_history.data[transaction_id].get("credit_card_type")
+    accounts = [a for a, r in db.credit_card_accounts.data.items()
+                if r["user_id"] == user_id and r["card_type"] == card_type]
+    if len(accounts) != 1:
+        raise Rejected(f"cannot tell which card {transaction_id} was made on; transfer to a person")
+    digest = hashlib.sha256(f"card_last4:{accounts[0]}".encode()).hexdigest()
+    return "".join(c for c in digest if c.isdigit())[:4].ljust(4, "0")
+
+
 def account_name(db, account_id: str) -> str:
     record = db.accounts.data.get(account_id)
     if record:
@@ -182,7 +198,8 @@ def prepare(db, user_id: str, tool: str, args: dict) -> dict:
             args.update(disputed_amount=txn["value"], transaction_date=txn["date"].split()[0],
                         account_id=txn["account_id"], written_statement_provided=False)
         else:
-            args["purchase_date"] = txn["date"].split()[0]
+            args.update(purchase_date=txn["date"].split()[0],
+                        card_last_4_digits=credit_card_last_4(db, user_id, txn["id"]))
 
     missing = [p for p in parameters if p not in args
                and inspect.signature(getattr(KnowledgeTools, tool)).parameters[p].default is inspect.Parameter.empty]

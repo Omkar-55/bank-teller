@@ -4,11 +4,13 @@
 
 Bank Teller resolves banking customers' support issues end to end by following the bank's own policies: it acts where policy allows, escalates where policy requires, and proves both with published evals.
 
-> **Status: in progress.** This README describes the planned v1. Items marked *planned* are not built yet, and no scores are published yet.
+> **Status: in progress.** A live demo is up. This README describes the planned v1; no scores are published yet.
 
 ## Demo
 
-*Planned.* A public link to the web chat, plus a short recording, once the API is deployed.
+**[Try the live demo](https://bank-teller-bo7pcsvcia-as.a.run.app)**
+
+The bank, its customers and its data are made up; don't type real details. It answers a limited number of messages a day, and the first visit after a quiet spell may take longer to load. A short recording is *planned*.
 
 ## The problem
 

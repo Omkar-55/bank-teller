@@ -58,6 +58,15 @@ All data is synthetic and public. The knowledge base and tasks come from [τ²-b
 
 *Planned.* Clone, copy `.env.example` to `.env`, add your own API key, run one Docker command.
 
+### Deploy to Cloud Run
+
+Needs a Google Cloud project with billing, `gcloud` signed in to it, and Docker running.
+
+1. Once: `scripts/setup_gcp.sh` creates the database tables and saves the keys in Secret Manager.
+2. Each release: `scripts/deploy.sh` builds the image for the current commit and publishes it.
+
+The service runs at most one instance, none when idle, and answers at most 50 messages a day.
+
 ## Limits and non-goals
 
 - **Identity checks are simplified.** Following the benchmark's rule, a customer is verified by matching 2 of 4 details (date of birth, email, phone, address). That is weak proof of identity. Signing in to the bank's app and one-time codes are not built; they are later work.

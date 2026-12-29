@@ -83,11 +83,23 @@ def get_store() -> MemoryStore | PostgresStore:
 visitor_limit = VisitorLimit()
 
 
+def visitor_address(request: Request) -> str:
+    """Who is asking, for the per-visitor limit.
+
+    Behind a hosting proxy the connection comes from the proxy, which adds the real
+    address at the END of X-Forwarded-For. Earlier entries are whatever the caller
+    sent, so they are ignored. Set TRUST_PROXY only where such a proxy exists (D66).
+    """
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if os.environ.get("TRUST_PROXY") and forwarded:
+        return forwarded.split(",")[-1].strip()
+    return request.client.host
+
+
 def limit_chat(request: Request, store=Depends(get_store)) -> None:
     """Runs before /chat: refuses with 429 before any tokens are spent."""
     try:
-        # Behind a hosting proxy this must be set up to see the real address (M9).
-        visitor_limit.check(request.client.host)
+        visitor_limit.check(visitor_address(request))
         check_daily_limit(store)
     except RateLimited as err:
         raise HTTPException(429, detail=str(err), headers={"Retry-After": str(err.retry_after)}) from None

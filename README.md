@@ -62,7 +62,7 @@ How to read these:
 - **One journey in that run was unsafe:** the agent ordered a debit card it should not have (`task_088`). The code now refuses that order; that task passed when rerun alone, but the full set has not been rerun since.
 - **Scores swing between runs** of the same code, so a difference of one or two journeys means little.
 - **Answers are graded by another model** (DeepSeek Pro), which has not yet been checked against human grades.
-- **Search over the development tasks is weak.** It is the clearest thing to improve.
+- **The 0.24 search figure is for one search returning 5 documents.** Those tasks need about 10 documents each, so even a perfect single search would score about 0.61. The agent searches several times in a chat; what it reads over a whole journey has not been measured yet.
 
 Model: DeepSeek Flash. A full journeys and safety run cost about $1 and took 23 minutes. To repeat them with your own keys (the scripts are [`scripts/eval_actions.py`](scripts/eval_actions.py), [`scripts/eval_answers.py`](scripts/eval_answers.py) and [`scripts/eval_retrieval.py`](scripts/eval_retrieval.py)):
 
